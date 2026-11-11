@@ -45,6 +45,14 @@ JOINT_DEG_LIMIT = 150.0
 EXPECTED.update(COMBAT_EXPECTED)
 SEATED_EXPECTED = {'Drive_Seated': (2.0, True), 'Passenger_Seated': (2.4, True)}
 EXPECTED.update(SEATED_EXPECTED)
+# r7: tasima siniflari (hafif tek el, orta iki el, agir kucakta)
+CARRY_EXPECTED = {'Carry_OneHand_Idle': (1.5, True), 'Carry_OneHand_Run': (0.4, True), 'Carry_TwoHand_Idle': (1.5, True),
+                  'Carry_TwoHand_Walk': (0.5, True), 'Carry_TwoHand_Run': (0.4, True), 'Carry_Heavy_Idle': (1.6, True), 'Carry_Heavy_Walk': (0.5, True)}
+CARRY_CLASS = {'Carry_OneHand_Idle': 'light', 'Carry_OneHand_Run': 'light', 'Carry_TwoHand_Idle': 'medium', 'Carry_TwoHand_Walk': 'medium',
+               'Carry_TwoHand_Run': 'medium', 'Carry_Heavy_Idle': 'heavy', 'Carry_Heavy_Walk': 'heavy'}
+EXPECTED.update(CARRY_EXPECTED)
+# r7b: kangalla koşu, yana ve geri adım
+EXPECTED.update({'Carry_Coil_Run': (0.4, True), 'Strafe_Left': (1 / 3, True), 'Strafe_Right': (1 / 3, True), 'Walk_Back': (0.4, True)})
 WHEEL_CLIPS = {'Drive_Seated'}
 WHEEL_LIMIT = 0.03
 TRANSITIONS = [('Tackle_Dive','Tackle_GetUp',2), ('Throw_Aim','Throw_Release',2),
@@ -76,7 +84,11 @@ LIMIT = 0.03
 TARGET_SPEED = {'Carry_Stretcher_Walk': 1.4, 'Carry_OneHand_Walk': 2.4, 'Piggyback_Walk': 1.2,
                 'Carry_Stretcher_Front_Walk': 1.4, 'Carry_Coil_Walk': 2.4,
                 'Thief_Sneak_Walk':1.6, 'Thief_Run_Carry':3.6, 'Thief_Run':3.6,
-                'Crouch_Walk':1.2}
+                'Crouch_Walk':1.2,
+                'Carry_OneHand_Run': 3.2, 'Carry_TwoHand_Walk': 2.0, 'Carry_TwoHand_Run': 2.6, 'Carry_Heavy_Walk': 1.4,
+                'Carry_Coil_Run': 2.8, 'Strafe_Left': 1.6, 'Strafe_Right': 1.6, 'Walk_Back': 1.6}
+# Gidiş yönü (kök yerel, foot_slide için): yazılmayan ileri (-Y)
+TRAVEL_DIR = {'Strafe_Left': (1, 0), 'Strafe_Right': (-1, 0), 'Walk_Back': (0, 1)}
 FOOT_SLIDE_LIMIT = 0.03
 CONTACT_EPS = 0.015     # ayak bileği en alçak yüksekliğine bu kadar yakınsa yerde sayılır (kareler arası
                         # doğrusal dönüş karışımı basışta bileği ~7 mm oynatır; salınım bu bantta çok kısa kalır)
@@ -103,7 +115,7 @@ def fbx_frame_rate(path):
     return found.get('TimeMode'), found.get('CustomFrameRate')
 
 
-def foot_slide(rig, f0, f1, speed):
+def foot_slide(rig, f0, f1, speed, travel=(0, -1)):
     """Yerinde döngüyü hedef hızla ileri (-Y) taşınmış say; her yere basışta ayağın yatay kaymasının en büyüğü (m).
     Döngü periyodik kabul edilir: son kare ilk kareyle aynı olduğundan [f0, f1) örneklenir ve basış dilimleri sarılır."""
     scene = bpy.context.scene
@@ -134,7 +146,7 @@ def foot_slide(rig, f0, f1, speed):
                 t, pts = samples[j]
                 p = pts[side]
                 tt = t + (period if wrap else 0.0)
-                cur.append((p.x, p.y - speed * tt))
+                cur.append((p.x + travel[0] * speed * tt, p.y + travel[1] * speed * tt))
             elif cur:
                 segs.append(cur)
                 cur = []
@@ -797,7 +809,7 @@ def main():
                 v = TARGET_SPEED[name]
                 if abs(m.get('target_speed_mps', -1) - v) > 1e-6:
                     errors.append('%s: meta hedef hiz %s (beklenen %s)' % (name, m.get('target_speed_mps'), v))
-                fs = foot_slide(rig, f0, f1, v)
+                fs = foot_slide(rig, f0, f1, v, TRAVEL_DIR.get(name, (0, -1)))
                 parts = []
                 for side, val in fs.items():
                     if val == float('inf'):
@@ -818,6 +830,23 @@ def main():
                 if gtxt[0] > worst_all['grip'][0]:
                     worst_all['grip'] = (gtxt[0], name)
                 fslide += gtxt[1]
+            if name in CARRY_CLASS:
+                # r7: avuç meta'sı sınıfla uyumlu; iki elde el aralığı ve avuç yüksekliği döngüde sabit (eşya ellere bağlı)
+                cg = m.get('carry_grip') or {}
+                if cg.get('carry_class') != CARRY_CLASS[name] or cg.get('palm_offset_hand_local_m') != [0, .05, 0]:
+                    errors.append(name + ': carry_grip meta hatali')
+                if CARRY_CLASS[name] != 'light':
+                    spacing = cg.get('hand_spacing_m', 0)
+                    if not 0.26 <= spacing <= 0.44:
+                        errors.append('%s: iki el araligi %.3f m (beklenen 0.26..0.44)' % (name, spacing))
+                    for side in ('Left', 'Right'):
+                        lo, hi = cg.get('palm_z_range_m', {}).get(side, (0, 9))
+                        if hi - lo > 0.06:
+                            errors.append('%s: %s avuc yuksekligi dongude %.3f m oynuyor (> 0.06)' % (name, side, hi - lo))
+                else:
+                    rz = cg.get('palm_root_local_m', {}).get('Right', [0, 0, 0])[2]
+                    if not 0.30 <= rz <= 0.62:
+                        errors.append('%s: sag avuc yuksekligi %.3f m (beklenen 0.30..0.62, yanda asili esya)' % (name, rz))
             if name in WHEEL_CLIPS:
                 werr, wtxt = check_wheel(rig, f0, f1, name, m.get('wheel'))
                 errors.extend(werr)

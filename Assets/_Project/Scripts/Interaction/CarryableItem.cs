@@ -39,6 +39,52 @@ namespace CompanySim
         public string DisplayName => modulePackage?modulePackage.DisplayName:catalog?catalog.Item(definitionId)?.displayName??definitionId:definitionId;
         public Vector3 HalfSize => footprint ? Vector3.Scale(footprint.size*.5f,transform.lossyScale) : Vector3.one*.2f;
         public Vector3 CenterOffset => footprint ? transform.TransformVector(footprint.center) : Vector3.zero;
+        // Taşıma sınıfı için ağırlık: katalogdaki eşya ya da modül (modül paketi "module:<id>"); bulunamazsa boyuttan karar verilir.
+        public float WeightKg
+        {
+            get
+            {
+                if(!catalog||string.IsNullOrEmpty(definitionId)) return 5f;
+                if(definitionId.StartsWith("module:"))
+                {
+                    var module=catalog.Module(definitionId.Substring(7));
+                    return module?module.weightKg:40f;
+                }
+                var item=catalog.Item(definitionId);
+                return item?item.weightKg:5f;
+            }
+        }
+        // Eşyanın kendi eksenlerinde görünen boyutu (Renderer sınırlarından; collider bazı eşyalarda ayrı ölçüde: lastik) ve
+        // görünen merkezin kutu merkezine göre yeri. Elde konum ve duruş bunlarla hesaplanır (CompanyPlayerBridge.PlaceHeld).
+        Vector3 visualSize, visualCenter;
+        bool visualKnown;
+        public Vector3 FullSize { get { MeasureVisual(); return visualSize; } }
+        public Vector3 VisualCenterFromBox { get { MeasureVisual(); return visualCenter-(footprint?Vector3.Scale(footprint.center,transform.lossyScale):Vector3.zero); } }
+        void MeasureVisual()
+        {
+            if(visualKnown) return;
+            visualKnown=true;
+            visualSize=HalfSize*2f; visualCenter=footprint?Vector3.Scale(footprint.center,transform.lossyScale):Vector3.zero;
+            if(visualRenderers==null||visualRenderers.Length==0) return;
+            Vector3 min=Vector3.positiveInfinity,max=Vector3.negativeInfinity;
+            Quaternion inverse=Quaternion.Inverse(transform.rotation);
+            foreach(var r in visualRenderers)
+            {
+                if(!r) continue;
+                Bounds b=r.localBounds;
+                for(int i=0;i<8;i++)
+                {
+                    Vector3 corner=b.center+Vector3.Scale(b.extents,new Vector3((i&1)==0?-1:1,(i&2)==0?-1:1,(i&4)==0?-1:1));
+                    Vector3 p=inverse*(r.transform.TransformPoint(corner)-transform.position);
+                    min=Vector3.Min(min,p); max=Vector3.Max(max,p);
+                }
+            }
+            if(min.x>max.x) return;
+            // Mesh sınırı okunamadıysa (0 boyut) collider ölçüsü kalır
+            Vector3 measured=max-min;
+            if(measured.x<.02f||measured.y<.02f||measured.z<.02f) return;
+            visualSize=measured; visualCenter=(min+max)*.5f;
+        }
 
         void Awake()
         {
@@ -145,7 +191,7 @@ namespace CompanySim
             IgnorePlayerCollision();
         }
         // Elden fırlat (bizim PlayerCombat sağ tık; CompanyPlayerBridge çağırır): Drop gibi serbest kalır, verilen hızla uçar.
-        public void Throw(Vector3 position, Quaternion rotation, Vector3 velocity)
+        public void Throw(Vector3 position, Quaternion rotation, Vector3 velocity, float spin=3f)
         {
             SetHandOccluded(false);
             Loaded = false; CargoSlot = -1;
@@ -157,7 +203,7 @@ namespace CompanySim
             body.interpolation=freeInterpolation;
             foreach (var col in colliders) col.enabled = true;
             IgnorePlayerCollision();
-            body.linearVelocity=velocity; body.angularVelocity=UnityEngine.Random.insideUnitSphere*3f;
+            body.linearVelocity=velocity; body.angularVelocity=UnityEngine.Random.insideUnitSphere*spin;
             Thrown=true; lastImpact=Time.time-.18f;
         }
         public void LoadInto(Transform socket, int slot)

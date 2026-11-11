@@ -9,11 +9,11 @@ namespace CompanySim
     //  - Hedef bulma: kameranın merkez ışını (üçüncü şahısta ışın oyuncunun pivotundan itibaren sayılır; kendi gövdesi yok sayılır).
     //  - Tuşlar bizim düzen: E al / bırak / etkileşim (PlayerInputReader.InteractPressed; bizim PlayerInteraction'ın eylemi yoksa),
     //    E basılı tut = cıvata (InteractHeld), sağ tık fırlat (PlayerCombat → IHeldProp), Tab hazırlık paneli. F ve R kullanılmaz.
-    //  - Taşıma: eşya oyuncu kökünün sağ önünde göğüs hizasında (üçüncü şahıs) ↔ kameranın sağ altında (birinci şahıs), Blend ile karışır.
-    //    Nişan alırken sağ el kemiğinde (LootItem deseni).
+    //  - Taşıma: eşya CarryHandIK ile avuçlara bağlı (ICarriedProp: sınıf ağırlık + boyuttan, PlaceHeld tutma noktasını konumlar). Nişan alırken
+    //    sağ el kemiğinde (LootItem deseni). IK sürmüyorsa (Animator yok, UI kilidi öncesi) yedek konum: kök sağ önü ↔ kameranın sağ altı.
     //  - UI (bilgisayar / duraklatma) açılınca ComputerUI SetCursor(true) çağırır: girdi okuyucusu kilitlenir, imleç serbest; kapanınca geri.
     //  - Fırlatılan CarryableItem sert çarpınca dayanıklılığı düşer (CarryableItem.ImpactDamageSpeed / ImpactDamage).
-    public sealed class CompanyPlayerBridge : PlayerInteractor, IHeldProp
+    public sealed class CompanyPlayerBridge : PlayerInteractor, IHeldProp, ICarriedProp
     {
         [Tooltip("Bizim oyuncu (boşsa aynı nesneden bulunur).")]
         public ThirdPersonPlayer player;
@@ -142,10 +142,11 @@ namespace CompanySim
         protected override void LateUpdate()
         {
             if (HeldItem == null) return;
+            if (CarryHandIK.Drives(this, this)) return; // eşya avuçlarda: PlaceHeld konumlar
             Vector3 half = HeldItem.HalfSize;
             Quaternion rot = Quaternion.LookRotation(Flat(transform.forward), Vector3.up);
             Vector3 position;
-            if (combat != null && combat.Aiming && player != null && player.animator != null && player.animator.isHuman
+            if (combat != null && combat.ThrowPose && player != null && player.animator != null && player.animator.isHuman
                 && player.animator.GetBoneTransform(HumanBodyBones.RightHand) is Transform hand)
             {
                 position = hand.position + hand.up * 0.05f + hand.forward * 0.06f;
@@ -181,8 +182,10 @@ namespace CompanySim
         public override void DropHeld()
         {
             if (HeldItem == null) return;
+            SetUpright(HeldItem);
             if (!TryGetDropPosition(HeldItem, out var position))
             {
+                RestoreHeldPose(HeldItem);
                 if (ui != null) ui.Toast("Eşyayı bırakmak için biraz boşluk gerekiyor.");
                 return;
             }
@@ -223,6 +226,19 @@ namespace CompanySim
             return item;
         }
 
+        // Bırakmada eşya elin eğik / yatırılmış dönüşünü taşımaz: kendi dik duruşuna, yalnız oyuncunun yaw'ıyla döner (saha eşyaları gibi).
+        void SetUpright(CarryableItem item)
+        {
+            item.transform.rotation = Quaternion.LookRotation(Flat(transform.forward).normalized, Vector3.up);
+        }
+
+        // Bırakılamadı: eşya elde kalır, tutma noktasına göre eski yerine döner
+        void RestoreHeldPose(CarryableItem item)
+        {
+            item.transform.localRotation = Quaternion.identity;
+            item.CenterInHand();
+        }
+
         void ClearHeld()
         {
             HeldItem = null; holding = false;
@@ -241,6 +257,28 @@ namespace CompanySim
             Cursor.visible = free;
         }
 
+        // ---- ICarriedProp: CarryHandIK eşyayı avuçlara bağlar ----
+        CarryRules ActiveRules => player != null ? player.Rules : CarryRules.Fallback;
+        public CarryClass CarryClass => HeldItem != null ? ActiveRules.ClassFor(HeldItem.definitionId, HeldItem.WeightKg, HeldItem.FullSize) : CarryClass.None;
+        public Vector3 HeldSize
+        {
+            get
+            {
+                if (HeldItem == null) return Vector3.one * 0.2f;
+                if (CarryClass == CarryClass.Light) return HeldItem.FullSize; // tek elde dik sarkar
+                return CarryRules.HeldFrame(HeldItem.FullSize, out _);
+            }
+        }
+        public void PlaceHeld(Vector3 center, Quaternion rotation)
+        {
+            if (HeldItem == null) return;
+            Quaternion frame = Quaternion.identity;
+            if (CarryClass != CarryClass.Light) CarryRules.HeldFrame(HeldItem.FullSize, out frame);
+            Quaternion held = rotation * frame;
+            holdPoint.SetPositionAndRotation(center - held * HeldItem.VisualCenterFromBox, held);
+            HeldItem.UpdateHandVisibility(viewCamera);
+        }
+
         // ---- IHeldProp: PlayerCombat fırlatır, ThirdPersonPlayer düşürür ----
         public Vector3 Center => HeldItem != null ? HeldItem.transform.position + HeldItem.CenterOffset : holdPoint.position;
 
@@ -251,13 +289,15 @@ namespace CompanySim
             Vector3 position = item.transform.position;
             Quaternion rotation = item.transform.rotation;
             ClearHeld(); Throws++;
-            item.Throw(position, rotation, velocity);
+            // Hasar eşiğinin altındaki hafif itiş (ağır sınıf) savrulmaz
+            item.Throw(position, rotation, velocity, velocity.magnitude < CarryableItem.ImpactDamageSpeed ? 0.5f : 3f);
         }
 
         public void DropFrom(ThirdPersonPlayer by)
         {
             var item = HeldItem;
             if (item == null) { ClearHeld(); return; }
+            SetUpright(item);
             if (!TryGetDropPosition(item, out var position)) position = transform.position + Flat(transform.forward).normalized * 0.5f + Vector3.up * 0.5f;
             ClearHeld(); Drops++;
             item.Drop(position);

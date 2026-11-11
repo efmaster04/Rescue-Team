@@ -4598,8 +4598,422 @@
       "stance_ratio": 0.5,
       "step_length_m": 0.48,
       "stance_travel_m": 0.48
+    },
+    "Carry_OneHand_Idle": {
+      "file": "Carry_OneHand_Idle.fbx",
+      "duration_s": 1.5,
+      "frames": 46,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Hafif eşya: sağ el yanda aşağıda eşyayı tutar (Carry_OneHand_Walk kolu), sol kol serbest; nefes, ağırlık aktarma, etrafa bakış.",
+      "action_sha256": "0050d80e09e7ae12f297904a361ce577a0bd444aa6dacde805c0e3d444b7828f",
+      "carry_grip": {
+        "carry_class": "light",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.422,
+            -0.028,
+            0.583
+          ],
+          "Right": [
+            -0.415,
+            -0.044,
+            0.565
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.567,
+            0.599
+          ],
+          "Right": [
+            0.549,
+            0.58
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m)."
+      }
+    },
+    "Carry_OneHand_Run": {
+      "file": "Carry_OneHand_Run.fbx",
+      "duration_s": 0.4,
+      "frames": 13,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Hafif eşyayla koşu (3.2 m/sn): sağ el eşyada sabit, sol kol pompalar, öne eğik uçuş fazlı koşu.",
+      "action_sha256": "f20f5ca7a992d503a9650b777b6c00a336186aef4846b0e5729cb2fd814d765d",
+      "target_speed_mps": 3.2,
+      "stance_ratio": 0.35,
+      "step_length_m": 0.64,
+      "stance_travel_m": 0.448,
+      "carry_grip": {
+        "carry_class": "light",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.387,
+            -0.12,
+            0.5
+          ],
+          "Right": [
+            -0.424,
+            -0.078,
+            0.502
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.363,
+            0.593
+          ],
+          "Right": [
+            0.451,
+            0.524
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m)."
+      }
+    },
+    "Carry_TwoHand_Idle": {
+      "file": "Carry_TwoHand_Idle.fbx",
+      "duration_s": 1.5,
+      "frames": 46,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Orta eşya: iki avuç göğüs önünde kutunun altında (parmaklar ileri), gövde hafif geride; nefes ve ağırlık aktarma.",
+      "action_sha256": "3011f8cb6c8d0d2d14e4f34e3a9e592eec2dcae4d5ce3599be22137811e76dd7",
+      "carry_grip": {
+        "carry_class": "medium",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.215,
+            -0.3,
+            0.743
+          ],
+          "Right": [
+            -0.215,
+            -0.3,
+            0.743
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.74,
+            0.746
+          ],
+          "Right": [
+            0.74,
+            0.746
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m).",
+        "hand_spacing_m": 0.43
+      }
+    },
+    "Carry_TwoHand_Walk": {
+      "file": "Carry_TwoHand_Walk.fbx",
+      "duration_s": 0.5,
+      "frames": 16,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Orta eşyayla canlı yürüyüş (2.0 m/sn): kutu göğüs önünde iki elde, kalça salınımı, baş sallanır; eller gövdeye göre sabit.",
+      "action_sha256": "769b0959f1431d71ce2761f657346f46057f222f2b0896b6572a95feb2a1397e",
+      "target_speed_mps": 2.0,
+      "stance_ratio": 0.5,
+      "step_length_m": 0.5,
+      "stance_travel_m": 0.5,
+      "carry_grip": {
+        "carry_class": "medium",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.215,
+            -0.3,
+            0.74
+          ],
+          "Right": [
+            -0.215,
+            -0.3,
+            0.74
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.732,
+            0.748
+          ],
+          "Right": [
+            0.732,
+            0.748
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m).",
+        "hand_spacing_m": 0.43
+      }
+    },
+    "Carry_TwoHand_Run": {
+      "file": "Carry_TwoHand_Run.fbx",
+      "duration_s": 0.4,
+      "frames": 13,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Orta eşyayla kısa adımlı koşu (2.6 m/sn): kutu göğse bastırılmış, öne eğik, uçuş fazı kısa.",
+      "action_sha256": "0875465b9e08282d5a6142fbb7de11f63878be067984dea67414040334925619",
+      "target_speed_mps": 2.6,
+      "stance_ratio": 0.38,
+      "step_length_m": 0.52,
+      "stance_travel_m": 0.3952,
+      "carry_grip": {
+        "carry_class": "medium",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.215,
+            -0.32,
+            0.711
+          ],
+          "Right": [
+            -0.215,
+            -0.32,
+            0.711
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.699,
+            0.721
+          ],
+          "Right": [
+            0.699,
+            0.721
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m).",
+        "hand_spacing_m": 0.43
+      }
+    },
+    "Carry_Heavy_Idle": {
+      "file": "Carry_Heavy_Idle.fbx",
+      "duration_s": 1.6,
+      "frames": 49,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Ağır eşya kucakta: dizler kırık, sırt geriye kavisli, omuzlar kalkık, eller bel hizasında yükün altında; yük altında titreme.",
+      "action_sha256": "16ce7c1155b48e0a88d35cf05d21e658a93ee98c73b68284b0bcf435256d2391",
+      "carry_grip": {
+        "carry_class": "heavy",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.212,
+            -0.298,
+            0.659
+          ],
+          "Right": [
+            -0.212,
+            -0.298,
+            0.659
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.65,
+            0.667
+          ],
+          "Right": [
+            0.651,
+            0.666
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m).",
+        "hand_spacing_m": 0.424
+      }
+    },
+    "Carry_Heavy_Walk": {
+      "file": "Carry_Heavy_Walk.fbx",
+      "duration_s": 0.5,
+      "frames": 16,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Ağır eşyayla paytak sendeleme (1.4 m/sn, sedye ritmi): kalça sağa sola yalpalar, dizler kırık, eller yükün altında sabit.",
+      "action_sha256": "c4dfffc57021fd716355e93b18d0396ba5f14b721b46e06e2522de4acb2158a3",
+      "target_speed_mps": 1.4,
+      "stance_ratio": 0.5,
+      "step_length_m": 0.35,
+      "stance_travel_m": 0.35,
+      "carry_grip": {
+        "carry_class": "heavy",
+        "bones": {
+          "Left": "mixamorig:LeftHand",
+          "Right": "mixamorig:RightHand"
+        },
+        "palm_offset_hand_local_m": [
+          0.0,
+          0.05,
+          0.0
+        ],
+        "palm_root_local_m": {
+          "Left": [
+            0.212,
+            -0.298,
+            0.661
+          ],
+          "Right": [
+            -0.212,
+            -0.298,
+            0.661
+          ]
+        },
+        "palm_z_range_m": {
+          "Left": [
+            0.651,
+            0.675
+          ],
+          "Right": [
+            0.651,
+            0.675
+          ]
+        },
+        "note": "Avuç = el kemiği başı + kemik yönünde 0.05 m; kök yerel Blender (+X sol, -Y ön, +Z yukarı; Unity yerel = (-x, z, -y)). Hafif: eşya sağ avuca asılır (tutma noktası eşyanın tepesi), yerden pay için Unity IK eli yukarı kaydırır. Orta / ağır: iki avuç eşyanın alt yüzünde, eşyanın arka yüzü gövdeye dayalı; IK avuçları ±yarı genişliğe ve derinliğe göre ileri kaydırır (omuzdan en çok ~0.30 m).",
+        "hand_spacing_m": 0.424
+      }
+    },
+    "Carry_Coil_Run": {
+      "file": "Carry_Coil_Run.fbx",
+      "duration_s": 0.4,
+      "frames": 13,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Kangal göğüste iki elde, öne eğik kısa adımlı koşu (2.8 m/sn); uçuş fazı kısa.",
+      "action_sha256": "fd00b1187000dc0b9cb0bd4f0c7f387d026373ff982426ecba3afaab449e6633",
+      "target_speed_mps": 2.8,
+      "stance_ratio": 0.36,
+      "step_length_m": 0.56,
+      "stance_travel_m": 0.4032
+    },
+    "Strafe_Left": {
+      "file": "Strafe_Left.fbx",
+      "duration_s": 0.3333,
+      "frames": 11,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Sola yan adım (1.6 m/sn ×1): gövde hareket yönüne hafif yatar, ayaklar açılıp toplanır, kollar serbest (katmanda kollar maskeli).",
+      "action_sha256": "a4757ce33c926ccdb49970284d064e6cd26cf1a4e9bc7e60ba9a35cb05f28829",
+      "target_speed_mps": 1.6,
+      "stance_ratio": 0.5,
+      "step_length_m": 0.2667,
+      "stance_travel_m": 0.2667
+    },
+    "Strafe_Right": {
+      "file": "Strafe_Right.fbx",
+      "duration_s": 0.3333,
+      "frames": 11,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Sağa yan adım (1.6 m/sn ×1): Strafe_Left aynası.",
+      "action_sha256": "7f98b681a53c03ed09fb0432aa9ba2a828cc5051e785a1063c7dcfb240956906",
+      "target_speed_mps": 1.6,
+      "stance_ratio": 0.5,
+      "step_length_m": 0.2667,
+      "stance_travel_m": 0.2667
+    },
+    "Walk_Back": {
+      "file": "Walk_Back.fbx",
+      "duration_s": 0.4,
+      "frames": 13,
+      "loop": true,
+      "in_place": true,
+      "root_motion": false,
+      "character": "crew",
+      "preview_mesh": "SK_RescueCrew_Blue",
+      "description": "Geri geri yürüyüş (1.6 m/sn ×1): gövde hafif arkaya, topuktan yoklayan kısa adımlar.",
+      "action_sha256": "02394080e2428aac2d3528c7ae08a75d706336c22b5b8022c99515c660baeb2c",
+      "target_speed_mps": 1.6,
+      "stance_ratio": 0.5,
+      "step_length_m": 0.32,
+      "stance_travel_m": 0.32
     }
   },
-  "actions_sha256": "8c8c1172846cb48b9f6775f6752f4113ca8b2d0eaa68d674b0d4ace6bbc3c5aa",
-  "source_sha256": "7959efb861648ce6f064853774c2540f0a98cf7c5fb739f6ce752815a022a2a5"
+  "actions_sha256": "b57ddda96d20b531b1e578a4e2115a312df21b3593df74423d6098812751b8e8",
+  "source_sha256": "ee9f01274f18e066198d7994f84a18550eb0e63e7f808cfd2804d542413e9cf2"
 }
