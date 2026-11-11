@@ -162,6 +162,9 @@ public static class FloodMissionLinkVerify
             var interaction = new FakeInteraction { PlayerAboard = true };
             Bind(interaction, null);
             float x = Valley.PadEdgeX + 10f, z = (Valley.PadZ0 + Valley.PadZ1) * 0.5f - 12f;
+            // Pad önü sığ olabilir: derin su bulunana kadar nehre doğru ilerle (en çok 60 m)
+            for (int step = 0; step < 30 && Valley.WaterLevel(z) - Valley.TerrainHeight(x, z) <= mission.maxWadeDepth + 0.3f; step++) x += 2f;
+            Line("M2 noktası: x = PadEdgeX + " + (x - Valley.PadEdgeX).ToString("0.0", CultureInfo.InvariantCulture) + " m, derinlik " + (Valley.WaterLevel(z) - Valley.TerrainHeight(x, z)).ToString("0.00", CultureInfo.InvariantCulture) + " m");
             Vector3 deep = new Vector3(x, Valley.TerrainHeight(x, z), z);
             Require(Valley.WaterLevel(z) - deep.y > mission.maxWadeDepth, "M2 noktası derin su olmalı.");
             player.Teleport(deep, Quaternion.identity);
