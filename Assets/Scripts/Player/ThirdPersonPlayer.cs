@@ -221,7 +221,18 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
         else if (IsCrouching && !allowed)
         {
             if (IsDown || CanStandUp()) SetCrouchCapsule(false);
-            else StandBlockedFrames++;
+            else
+            {
+                StandBlockedFrames++;
+                // Alçak tavan altında eğikken kucağa ağır eşya geldi (ofis-garaj köprüsü): kalkılamıyor, ağır sınıf eğik taşınamaz → eşya yere bırakılır.
+                if (HeldProp != null && !Rules.CanCrouch(HeldClass))
+                {
+                    var prop = HeldProp;
+                    HeldProp = null;
+                    prop.DropFrom(this);
+                    GameNotice.Show("Burada ayağa kalkamazsın — ağır eşya yere bırakıldı");
+                }
+            }
         }
         else if (IsCrouching && !crouchHeld)
         {

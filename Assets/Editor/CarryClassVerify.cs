@@ -60,6 +60,8 @@ public static class CarryClassVerify
         Directory.CreateDirectory(OutDir);
         report = new StringBuilder();
         allOk = true;
+        // Domain reload kapalı: önceki koşunun play durumu kalmasın (zamanlayıcı yoksa hemen zaman aşımına düşer)
+        scenario = null; stack.Clear(); realStart = -1f; lastFrame = -1; waitCondition = null;
         batchMode = batch;
         garage = inGarage;
         Line("CARRY VERIFY " + (inGarage ? "garaj " : "saha ") + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv));

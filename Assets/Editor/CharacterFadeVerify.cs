@@ -78,6 +78,8 @@ public static class CharacterFadeVerify
         Directory.CreateDirectory(OutDir);
         report = new StringBuilder();
         allOk = true;
+        // Domain reload kapalı: önceki koşunun play durumu kalmasın (zamanlayıcı yoksa hemen zaman aşımına düşer)
+        scenario = null; stack.Clear(); realStart = -1f; lastFrame = -1; waitCondition = null;
         batchMode = batch;
         Line("CHARACTERFADE VERIFY " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv));
         try
@@ -322,6 +324,10 @@ public static class CharacterFadeVerify
 
         // (5) Uzaklık yavaşça azalınca görünen karakter yumuşakça azalır (distance yazılarak; engel yok)
         yield return Seconds(0.2f);
+        // Ofis iç mekân betiği (OfficeInteriorMood) içerideyken orbit.distance'ı her kare yeniden yazar; rampa boyunca kapatılır
+        var mood = UnityEngine.Object.FindFirstObjectByType<CompanySim.OfficeInteriorMood>();
+        bool moodWasOn = mood != null && mood.enabled;
+        if (mood != null) mood.enabled = false;
         float savedDistance = orbit.distance;
         var ramp = new List<string>(); var ratios = new List<float>(); float maxStep = 0f, last = fade.CurrentFade; int steps = 0;
         foreach (float target in new[] { 1.6f, 1.4f, 1.2f, 1.05f, 0.9f, 0.7f, 0.6f })
@@ -355,6 +361,7 @@ public static class CharacterFadeVerify
             }
         }
         orbit.distance = savedDistance;
+        if (mood != null) mood.enabled = moodWasOn;
         yield return Seconds(1.2f);
         bool decreasing = ratios[1] > 0.95f && ratios[3] < ratios[1] && ratios[3] > 0.3f && ratios[5] < ratios[3] && ratios[5] < 0.35f;
         Check("(5) rampa: saydamlık hız sınırını aşmaz, görünen pay (opak alana oran) uzaklıkla azalır", maxStep <= fade.fadeSpeed + 0.01f && decreasing && fade.CurrentFade == 0f, "en büyük hız " + F(maxStep) + "/sn (" + steps + " kare), uzaklık:saydamlık/oran " + string.Join(" ", ramp));
