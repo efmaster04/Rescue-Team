@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using CompanySim;
 using SelVadisi;
@@ -19,6 +20,8 @@ using UnityEngine.SceneManagement;
 //  3. Yürünen yerlere (arazi, köprü, yapılar) MeshCollider eklenir; derin su SelVadisiMission'da yeniden doğmaya bağlanır.
 //  4. Görev nesnesi (SelVadisiMission), koordinasyon masası işareti, işaret malzemesi ve gölge mesafesi ayarı kurulur.
 //  5. Sahne Build Settings'e eklenir (OfficeGarage ilk sırada kalır); "selvadisi" işi oluşturulur ve kataloğa eklenir.
+//  6. Sel ilk dilimi (kurtarma botu + 20 köylü + dekor; FloodSliceInstaller) görev nesnesinden hemen sonra kurulur. Köylüler
+//     kurulamazsa rapora HATA yazılır, batch çıkış kodu 1 olur; sahne yine telsiz yoluyla oynanabilir kaydedilir.
 // Batchmode: Unity.exe -batchmode -projectPath ... -executeMethod SelVadisiMissionSetup.ApplyBatch -logFile <dosya>
 public static class SelVadisiMissionSetup
 {
@@ -76,11 +79,24 @@ public static class SelVadisiMissionSetup
 
     public static void ApplyBatch()
     {
-        try { Apply(Environment.GetEnvironmentVariable("SV_REBUILD") == "1"); EditorApplication.Exit(0); }
+        try
+        {
+            string floodFail = ApplyCore(Environment.GetEnvironmentVariable("SV_REBUILD") == "1", Environment.GetEnvironmentVariable("SV_FLOOD_SIMULATE_FAIL") == "1");
+            EditorApplication.Exit(floodFail != null ? 1 : 0);
+        }
         catch (Exception e) { Debug.LogError("SelVadisiMissionSetup: " + e); EditorApplication.Exit(1); }
     }
 
-    public static void Apply(bool rebuild)
+    /// simulateFloodFailure: test kancası (sel diliminin köylü adımı başarısız sayılır; batch'te SV_FLOOD_SIMULATE_FAIL=1).
+    public static void Apply(bool rebuild, bool simulateFloodFailure = false)
+    {
+        string floodFail = ApplyCore(rebuild, simulateFloodFailure);
+        if (floodFail != null && !Application.isBatchMode)
+            EditorUtility.DisplayDialog("Sel Vadisi", "Köylüler kurulamadı: " + floodFail + ". Ayrıntı mission_setup_report.txt. (git lfs pull yapıldı mı?)", "Tamam");
+    }
+
+    // Kurulumun kendisi. Dönüş: sel dilimi köylüleri kurulamadıysa nedeni, kurulduysa null (statik alan tutulmaz).
+    private static string ApplyCore(bool rebuild, bool simulateFloodFailure)
     {
         report = new StringBuilder();
         Line("SEL VADISI MISSION SETUP " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv));
@@ -105,7 +121,7 @@ public static class SelVadisiMissionSetup
             if (oldCam == null) oldCam = oc.GetComponent<Camera>();
             oldRoots.Add(oc.gameObject);
         }
-        foreach (var n in new[] { SpawnName, "SelVadisi_Gorev", "KoordinasyonMasasi" })
+        foreach (var n in new[] { SpawnName, "SelVadisi_Gorev", "KoordinasyonMasasi" }.Concat(FloodSliceInstaller.OwnedRootNames))
         {
             var go = GameObject.Find(n);
             if (go != null) oldRoots.Add(go);
@@ -254,9 +270,16 @@ public static class SelVadisiMissionSetup
         mission.fallRespawn = fall;
         mission.beaconMaterial = BeaconMaterial();
         missionGo.AddComponent<SelVadisiShadowRange>();
-        int roofGroups = CountGroups();
-        mission.requiredReports = Mathf.Clamp(Mathf.RoundToInt(roofGroups * 0.25f), 4, 8);
-        Line("Görev: çatı/balkon ailesi " + roofGroups + ", gereken bildirim " + mission.requiredReports);
+        // Sel ilk dilimi: bot + köylüler + dekor (masa ve doğma noktası kurulduktan sonra; dekor yerleşimi onlara bakar)
+        var flood = FloodSliceInstaller.Install(scene, player, orbit, simulateFloodFailure);
+        Line("Sel dilimi: " + flood.report);
+        bool floodFailed = !flood.villagersOk;
+        if (floodFailed) Line("HATA: Sel dilimi köylüleri kurulamadı (" + flood.failReason + "). Arkadaşın figürleri açık bırakıldı; görev telsiz yoluna döner.");
+        int roofGroups = flood.villagersOk ? flood.groupCount : CountGroups();
+        mission.requiredReports = flood.villagersOk ? RescueFlood.FloodSliceLayout.RequiredReports(flood.groupCount)
+                                                    : Mathf.Clamp(Mathf.RoundToInt(roofGroups * 0.25f), 4, 8);
+        Line("Görev: çatı/balkon grubu " + roofGroups + ", gereken bildirim " + mission.requiredReports + ", köylü " + flood.rescuableCount + " + dekor " + flood.decorCount +
+             ", tahmini tam tur " + Mathf.RoundToInt(flood.estimatedTourSeconds) + " sn");
 
         EditorSceneManager.MarkSceneDirty(scene);
         if (!EditorSceneManager.SaveScene(scene)) throw new Exception("Sahne kaydedilemedi: " + SVBuild.ScenePath);
@@ -276,6 +299,7 @@ public static class SelVadisiMissionSetup
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, "mission_setup_report.txt"), report.ToString());
         Debug.Log(report.ToString());
+        return floodFailed ? (string.IsNullOrEmpty(flood.failReason) ? "neden bildirilmedi" : flood.failReason) : null;
     }
 
     private static int CountGroups()
