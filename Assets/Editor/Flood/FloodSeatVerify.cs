@@ -576,23 +576,32 @@ public static class FloodSeatVerify
         seat.SetTestInput(false);
         boat.PlaceOnWater(mooring, FloodSliceLayout.MooringYawDeg);
         foreach (var w in Wait(0.3f)) yield return null;
-        float sp6 = boat.HorizontalSpeed, d6 = HDist(boat.transform.position, boat.MooringPoint);
+        float sp6 = seat.ExitSpeed, d6 = HDist(boat.transform.position, boat.MooringPoint);
         bool can6 = seat.CanExit(out Vector3 exitPoint);
-        Check("Z6 bot demirde, test girdisi kapalı, hız ≤ 0.5 → CanExit true", can6 && sp6 <= 0.5f && Vector3.Distance(exitPoint, spot) <= 1e-3f,
-            "hız " + F3(sp6) + " m/s, demire " + F2(d6) + " m, CanExit " + can6);
+        bool landOk = seat.GroundedExitPoint(out Vector3 land);
+        // bağımsız ölçüm: biniş noktasının altındaki Arazi collider'ı
+        float gy6 = float.NaN, gd6 = float.PositiveInfinity;
+        foreach (var h in Physics.RaycastAll(spot + Vector3.up * 1f, Vector3.down, 3f, ~0, QueryTriggerInteraction.Ignore))
+            if (h.distance < gd6 && UnderName(h.collider, "Arazi")) { gd6 = h.distance; gy6 = h.point.y; }
+        Check("Z6 iniş hedefi zemine oturtuldu: yatay = biniş noktası, y = altındaki Arazi collider'ı (≤ 0.01 m)",
+            landOk && HDist(land, spot) <= 1e-3f && Mathf.Abs(land.y - gy6) <= 0.01f && Vector3.Distance(exitPoint, land) <= 1e-4f,
+            "oturtulan y " + F3(land.y) + ", analitik y " + F3(spot.y) + ", fark " + F3(spot.y - land.y) + " m, bağımsız Arazi y " + F3(gy6) + ", zemin bulundu " + landOk);
+        Check("Z6 bot demirde, test girdisi kapalı, hız ≤ 0.5 → CanExit true", can6 && sp6 <= 0.5f,
+            "iniş hızı (suya/yere göre küçüğü) " + F3(sp6) + " m/s, yere göre " + F3(boat.HorizontalSpeed) + ", demire " + F2(d6) + " m, CanExit " + can6);
         water0 = mission.WaterRespawns;
         bool exit6 = seat.TryExit();
         float tExit = Time.time, reachedAt = -1f;
         while (Time.time - tExit < 1f)
         {
             yield return null;
-            if (reachedAt < 0f && Vector3.Distance(player.transform.position, spot) <= 0.1f) reachedAt = Time.time - tExit;
+            if (reachedAt < 0f && HDist(player.transform.position, land) <= 0.10f && Mathf.Abs(player.transform.position.y - land.y) <= 0.05f) reachedAt = Time.time - tExit;
         }
-        float posErr = Vector3.Distance(player.transform.position, spot);
+        float posH = HDist(player.transform.position, land), posV = player.transform.position.y - land.y;
         var stillOffB = wasBehaviours.Where(b => b != null && !b.enabled).Select(b => b.GetType().Name).ToList();
         int stillOffC = wasColliders.Count(c => c != null && !c.enabled);
-        Check("Z6 TryExit → 1 sn içinde oyuncu biniş noktasında ≤ 0.1 m, CharacterController açık", exit6 && reachedAt >= 0f && posErr <= 0.1f && cc != null && cc.enabled && player.transform.parent == parent0,
-            "TryExit " + exit6 + ", " + (reachedAt >= 0f ? F2(reachedAt) + " sn'de vardı" : "varmadı") + ", 1. sn'de sapma " + F3(posErr) + " m (yatay " + F3(HDist(player.transform.position, spot)) + ", düşey " + F3(player.transform.position.y - spot.y) + "), oyuncu " + V(player.transform.position) + ", LastExitPoint " + V(seat.LastExitPoint));
+        Check("Z6 TryExit → 1 sn içinde oyuncu zemine oturtulmuş iniş noktasında (yatay ≤ 0.10 m, düşey ≤ 0.05 m), CharacterController açık",
+            exit6 && reachedAt >= 0f && posH <= 0.10f && Mathf.Abs(posV) <= 0.05f && cc != null && cc.enabled && player.transform.parent == parent0 && Vector3.Distance(seat.LastExitPoint, land) <= 1e-4f,
+            "TryExit " + exit6 + ", " + (reachedAt >= 0f ? F2(reachedAt) + " sn'de vardı" : "varmadı") + ", 1. sn'de yatay " + F3(posH) + " m, düşey " + F3(posV) + " m, oyuncu " + V(player.transform.position) + ", LastExitPoint " + V(seat.LastExitPoint));
         Check("Z6 kapatılan bileşenlerin tamamı açık", stillOffB.Count == 0 && stillOffC == 0,
             wasBehaviours.Count + " bileşen (" + string.Join(", ", wasBehaviours.Select(b => b.GetType().Name)) + ") + " + wasColliders.Count + " collider; hâlâ kapalı: " +
             (stillOffB.Count == 0 ? "yok" : string.Join(", ", stillOffB)) + " / " + stillOffC + " collider");
@@ -601,33 +610,57 @@ public static class FloodSeatVerify
             Mathf.Approximately(orbit.distance, camDist0) && Mathf.Approximately(orbit.pivotHeight, camPivot0) && orbit.obstructionIgnoreRoot == camIgnore0,
             "mod " + boat.Mode + ", yük " + F1(boat.Payload) + ", iniş " + seat.Exits + ", distance " + F2(orbit.distance) + " (önce " + F2(camDist0) + "), pivot " + F2(orbit.pivotHeight) + " (önce " + F2(camPivot0) + "), yok sayılan " + Name(orbit.obstructionIgnoreRoot));
         foreach (var w in Wait(1f)) yield return null;
-        Check("Z6 inişten sonra 2 sn WaterRespawns değişmez; oyuncu yerinde", mission.WaterRespawns == water0 && Vector3.Distance(player.transform.position, spot) <= 0.3f && fall != null && fall.Respawns == 0,
-            "su " + water0 + " → " + mission.WaterRespawns + ", sapma " + F3(Vector3.Distance(player.transform.position, spot)) + " m");
+        Check("Z6 inişten sonra 2 sn WaterRespawns değişmez; oyuncu yerinde", mission.WaterRespawns == water0 && Vector3.Distance(player.transform.position, land) <= 0.1f && fall != null && fall.Respawns == 0,
+            "su " + water0 + " → " + mission.WaterRespawns + ", sapma " + F3(Vector3.Distance(player.transform.position, land)) + " m");
         bool canAgain = seat.CanBoard();
         bool boardAgain = seat.TryBoard();
         yield return null;
         bool aboardAgain = seat.PlayerAboard && player.transform.parent == boat.DriverSeat && boat.Mode == BoatMode.Driven && Mathf.Abs(boat.Payload - 80f) <= 1e-3f;
-        // bilgi: girdisiz bırakılan bot (Driven, demir yayı yok) akıntıyla ne zaman "inilemez" olur
-        float tDrift = Time.time, driftLimit = -1f; string driftWhy = "";
-        while (Time.time - tDrift < 12f)
+        // ---- Z6b: DEMİRLİ (Mode Moored, demir yayı tutuyor), girdisiz botta 30 sn CanExit kesintisiz ----
+        foreach (var w in Wait(seat.lockoutSeconds + 0.1f)) yield return null;
+        boat.MoorAt(mooring, FloodSliceLayout.MooringYawDeg);
+        float tHold = Time.time, holdBroke = -1f, holdMaxSpeed = 0f, holdMaxRel = 0f, holdMaxDev = 0f; int holdFrames = 0; string holdWhy = "";
+        while (Time.time - tHold < 30f)
         {
             yield return null;
-            if (Time.time - tDrift < seat.lockoutSeconds + 0.05f) continue;
+            holdFrames++;
+            Vector3 hv = boat.Body.linearVelocity; Vector2 hf = Valley.Flow(boat.transform.position.x, boat.transform.position.z);
+            holdMaxSpeed = Mathf.Max(holdMaxSpeed, seat.ExitSpeed);
+            holdMaxRel = Mathf.Max(holdMaxRel, new Vector2(hv.x - hf.x, hv.z - hf.y).magnitude);
+            holdMaxDev = Mathf.Max(holdMaxDev, HDist(boat.transform.position, boat.MooringPoint));
+            if (holdBroke < 0f && !seat.CanExit(out _))
+            {
+                holdBroke = Time.time - tHold;
+                holdWhy = "iniş hızı " + F2(seat.ExitSpeed) + ", demire " + F2(HDist(boat.transform.position, boat.MooringPoint)) + " m";
+            }
+        }
+        Check("Z6b demirli (Mode Moored), girdisiz botta oyuncu koltukta 30 sn boyunca CanExit kesintisiz true (demirde akıntı " + F2(Valley.Flow(mooring.x, mooring.z).magnitude) + " m/s)",
+            holdBroke < 0f && holdFrames > 100 && seat.PlayerAboard && boat.Mode == BoatMode.Moored,
+            (holdBroke < 0f ? "kesinti yok" : F1(holdBroke) + " sn'de kesildi (" + holdWhy + ")") + ", " + holdFrames + " kare, en büyük iniş hızı " + F3(holdMaxSpeed) + " m/s (yalnız suya göre " + F2(holdMaxRel) +
+            "), demirden en çok " + F2(holdMaxDev) + " m");
+        // bilgi: aynı ölçüm bot Driven ve girdisizken (demir yayı yok, akıntıyla sürüklenir): 5 m koşulu ne zaman keser
+        boat.SetDriven();
+        boat.PlaceOnWater(mooring, FloodSliceLayout.MooringYawDeg);
+        float tDrift = Time.time, driftLimit = -1f, driftMaxSpeed = 0f; string driftWhy = "";
+        while (Time.time - tDrift < 30f)
+        {
+            yield return null;
+            driftMaxSpeed = Mathf.Max(driftMaxSpeed, seat.ExitSpeed);
             if (!seat.CanExit(out _))
             {
                 driftLimit = Time.time - tDrift;
-                driftWhy = boat.HorizontalSpeed > seat.exitMaxSpeed ? "hız " + F2(boat.HorizontalSpeed) + " > " + F2(seat.exitMaxSpeed) : "demire " + F2(HDist(boat.transform.position, boat.MooringPoint)) + " m";
+                driftWhy = seat.ExitSpeed > seat.exitMaxSpeed ? "iniş hızı " + F2(seat.ExitSpeed) + " > " + F2(seat.exitMaxSpeed) : "demire " + F2(HDist(boat.transform.position, boat.MooringPoint)) + " m > " + F1(seat.exitNearMooring);
                 break;
             }
         }
-        Line("  bilgi: demirde binip girdisiz bırakılan botta iniş " + (driftLimit >= 0f ? F1(driftLimit) + " sn sonra kapanıyor (" + driftWhy + ")" : "12 sn boyunca açık kaldı (hız " + F2(boat.HorizontalSpeed) + " m/s, demire " + F2(HDist(boat.transform.position, boat.MooringPoint)) + " m)") +
-             "; demirde akıntı " + F2(Valley.Flow(mooring.x, mooring.z).magnitude) + " m/s");
+        Line("  bilgi: Driven ve girdisiz (sürüklenen) botta iniş " + (driftLimit >= 0f ? F1(driftLimit) + " sn sonra kapanıyor (" + driftWhy + ")" : "30 sn boyunca açık kaldı (demire " + F2(HDist(boat.transform.position, boat.MooringPoint)) + " m)") +
+             ", en büyük iniş hızı " + F3(driftMaxSpeed) + " m/s, yere göre hız " + F2(boat.HorizontalSpeed) + " m/s");
         boat.PlaceOnWater(mooring, FloodSliceLayout.MooringYawDeg);
         foreach (var w in Wait(0.3f)) yield return null;
         bool exitAgain = seat.TryExit();
         yield return null;
         Check("Z6 sonra CanBoard true, TryBoard → yeniden botta; tekrar iniş başarılı",
-            canAgain && boardAgain && aboardAgain && exitAgain && !seat.PlayerAboard && seat.Boardings == 2 && seat.Exits == exits0 + 2 && cc.enabled && Vector3.Distance(player.transform.position, spot) <= 0.1f,
+            canAgain && boardAgain && aboardAgain && exitAgain && !seat.PlayerAboard && seat.Boardings == 2 && seat.Exits == exits0 + 2 && cc.enabled && HDist(player.transform.position, land) <= 0.10f && Mathf.Abs(player.transform.position.y - land.y) <= 0.05f,
             "CanBoard " + canAgain + ", TryBoard " + boardAgain + ", botta " + aboardAgain + ", TryExit " + exitAgain + ", biniş/iniş " + seat.Boardings + "/" + seat.Exits + ", hız " + F2(boat.HorizontalSpeed));
 
         // ---- Z7: demirden uzakta iniş reddi ----
@@ -637,7 +670,7 @@ public static class FloodSeatVerify
         Vector3 far = mooring + new Vector3(0f, 0f, 20f);
         boat.PlaceOnWater(far, FloodSliceLayout.MooringYawDeg);
         yield return null;
-        float sp7 = boat.HorizontalSpeed, d7 = HDist(boat.transform.position, boat.MooringPoint);
+        float sp7 = seat.ExitSpeed, d7 = HDist(boat.transform.position, boat.MooringPoint);
         int exits7 = seat.Exits;
         bool can7 = seat.CanExit(out _);
         bool exit7 = seat.TryExit();

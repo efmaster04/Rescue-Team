@@ -34,6 +34,7 @@ namespace RescueFlood
         private readonly List<Behaviour> disabledBehaviours = new List<Behaviour>();
         private readonly List<Collider> disabledColliders = new List<Collider>();
         private readonly Collider[] overlap = new Collider[16];
+        private readonly RaycastHit[] groundHits = new RaycastHit[16];
         private Transform savedParent;
         private Animator seatedAnimator;
         private PlayerInteraction interaction;
@@ -227,18 +228,52 @@ namespace RescueFlood
         // ---- iniş ----
         public bool CanExit(out Vector3 point)
         {
-            point = boardingSpot != null ? boardingSpot.position : Vector3.zero;
-            if (!PlayerAboard || boat == null || boardingSpot == null) return false;
+            point = Vector3.zero;
+            if (boardingSpot == null) return false;
+            GroundedExitPoint(out point);
+            if (!PlayerAboard || boat == null) return false;
             if (Time.time - lockedAt < lockoutSeconds) return false;
-            return ExitState() == ExitBlock.None;
+            return ExitState(point) == ExitBlock.None;
         }
 
-        private ExitBlock ExitState()
+        /// İniş hedefi: biniş noktasının yatay konumu, y'si aşağı doğru Raycast ile statik zemine oturtulur (tetikleyiciler, Rigidbody'li
+        /// gövdeler ve oyuncu hariç). Zemin bulunamazsa biniş noktasının kendi (analitik) y'si kullanılır ve false döner.
+        public bool GroundedExitPoint(out Vector3 point)
         {
-            if (boat.HorizontalSpeed > exitMaxSpeed) return ExitBlock.Moving;
+            point = boardingSpot != null ? boardingSpot.position : Vector3.zero;
+            if (boardingSpot == null) return false;
+            int n = Physics.RaycastNonAlloc(point + Vector3.up * 1.5f, Vector3.down, groundHits, 4f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < n; i++)
+            {
+                var c = groundHits[i].collider;
+                if (c == null || c.attachedRigidbody != null) continue;
+                if (player != null && c.transform.IsChildOf(player.transform)) continue;
+                if (groundHits[i].distance < best) { best = groundHits[i].distance; point.y = groundHits[i].point.y; }
+            }
+            return best < float.PositiveInfinity;
+        }
+
+        /// İniş koşulundaki hız (m/s): botun yatay hızının SUYA GÖRE büyüklüğü (hız − o noktadaki akıntı) ile yere göre büyüklüğünden
+        /// küçüğü. Akıntıyla sürüklenen bot da, demir yayıyla ya da kıyıya dayanıp yere göre duran bot da "duruyor" sayılır.
+        public float ExitSpeed
+        {
+            get
+            {
+                if (boat == null || boat.Body == null) return 0f;
+                Vector3 v = boat.Body.linearVelocity;
+                Vector3 p = boat.transform.position;
+                Vector2 flow = boat.Water != null ? boat.Water.Flow(p.x, p.z) : Vector2.zero;
+                float rel = new Vector2(v.x - flow.x, v.z - flow.y).magnitude;
+                return Mathf.Min(rel, new Vector2(v.x, v.z).magnitude);
+            }
+        }
+
+        private ExitBlock ExitState(Vector3 p)
+        {
+            if (ExitSpeed > exitMaxSpeed) return ExitBlock.Moving;
             Vector3 d = boat.transform.position - boat.MooringPoint; d.y = 0f;
             if (d.magnitude > exitNearMooring) return ExitBlock.Far;
-            Vector3 p = boardingSpot.position;
             int n = Physics.OverlapCapsuleNonAlloc(p + Vector3.up * 0.35f, p + Vector3.up * 1.4f, 0.3f, overlap, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
             {
@@ -255,12 +290,13 @@ namespace RescueFlood
             if (!PlayerAboard || boat == null || player == null) return false;
             if (Time.time - lockedAt < lockoutSeconds) return false;
             if (boardingSpot == null) { GameNotice.Show(NoticeNoExit); return false; }
-            ExitBlock block = ExitState();
+            bool grounded = GroundedExitPoint(out Vector3 point);
+            ExitBlock block = ExitState(point);
             if (block == ExitBlock.Moving) { GameNotice.Show(NoticeMoving); return false; }
             if (block != ExitBlock.None) { GameNotice.Show(NoticeNoExit); return false; }
+            if (!grounded) Debug.LogWarning("UYARI FloodBoatSeat: iniş noktasının altında statik zemin bulunamadı, biniş noktasının y'si kullanıldı (" + point.y.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ")");
 
             Transform root = player.transform;
-            Vector3 point = boardingSpot.position;
             Vector3 face = boat.transform.position - point; face.y = 0f;
             Quaternion facing = face.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(face.normalized, Vector3.up) : boardingSpot.rotation;
 
