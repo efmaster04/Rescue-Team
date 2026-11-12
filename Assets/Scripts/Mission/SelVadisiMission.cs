@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RescueFlood;
 using SelVadisi;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -6,21 +7,22 @@ using UnityEngine.UI;
 
 // Sel Vadisi saha görevi (Bölüm 2): taşkın vadisi, çatılarda ve balkonlarda mahsur kalan köylüler.
 //  1. Oyuncu kurtarma alanında (sel kıyısındaki plato) doğar.
-//  2. Çatıdaki / balkondaki bir aileye bakıp E'ye basınca aile telsizle merkeze bildirilir; üstünde turuncu işaret yanar.
-//  3. requiredReports aile bildirilince koordinasyon masasına dönülür, E ile rapor verilir → görev başarıyla biter.
+//  2. Çatıdaki / balkondaki bir gruba bakıp E'ye basınca grup telsizle merkeze bildirilir; üstünde turuncu işaret yanar.
+//  3. requiredReports grup bildirilince koordinasyon masasına dönülür, E ile rapor verilir → görev başarıyla biter.
 //     FieldMissionTracker (ofisten gelindiyse) sonucu hesaplar ve "Enter: Ofise dön" gösterir.
-// Derin sel suyuna giren oyuncu kurtarma alanında yeniden doğar. Haritada araba ve tekne yok (kullanıcı kararı).
+// Derin sel suyuna giren oyuncu kurtarma alanında yeniden doğar.
+// Kıyıda bir kurtarma botu var; köylüler FloodLink.People'dan (RescueFlood ilk dilim).
 // Arayüz: uGUI + legacy Text (projedeki MissionHud ile aynı yaklaşım), bütün metinler Türkçe.
 [DefaultExecutionOrder(-40)]
 public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
 {
     public static SelVadisiMission Instance { get; private set; }
 
-    [Tooltip("Görevin bitmesi için bildirilmesi gereken aile sayısı (sahnedeki aile sayısından fazlaysa ona indirilir).")]
+    [Tooltip("Görevin bitmesi için bildirilmesi gereken grup sayısı (sahnedeki grup sayısından fazlaysa ona indirilir).")]
     public int requiredReports = 6;
-    [Tooltip("Bildirme menzili (m): kameradan ailenin ortasına.")]
+    [Tooltip("Bildirme menzili (m): kameradan grubun ortasına.")]
     public float reportRange = 75f;
-    [Tooltip("Bakış konisi (°): aile, ekran ortasından en fazla bu kadar sapabilir (yakında biraz geniş).")]
+    [Tooltip("Bakış konisi (°): grup, ekran ortasından en fazla bu kadar sapabilir (yakında biraz geniş).")]
     public float aimAngle = 6f;
     [Tooltip("Koordinasyon masası (kurtarma alanındaki çadırın altı).")]
     public Transform reportDesk;
@@ -30,7 +32,7 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     public PlayerFallRespawn fallRespawn;
     [Tooltip("Ayak hizasında su derinliği bunu geçerse oyuncu kurtarma alanında yeniden doğar (m).")]
     public float maxWadeDepth = 0.75f;
-    [Tooltip("Bildirilen ailenin üstünde yanan işaretin malzemesi (kurulum aracı atar).")]
+    [Tooltip("Bildirilen grubun üstünde yanan işaretin malzemesi (kurulum aracı atar).")]
     public Material beaconMaterial;
     [Tooltip("Burada kimse oyuncuyu kaldıramaz: sert düşüşten bu kadar saniye sonra kurtarma alanında doğar.")]
     public float downedRespawnSeconds = 4f;
@@ -40,6 +42,11 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     public const string HintDesk = "E: Koordinasyon masasına raporu ver";
     public const string NoticeTooDeep = "Sel suyu çok derin ve akıntılı! Kurtarma alanına dönüldü.";
     public const string NoticeDowned = "Sert düştün. Kurtarma alanına dönüldü.";
+    public const string NoticeRescueReport = "Rapor verildi: ";
+    public const string HudRescuePrefix = "Kurtarılan: ";
+    public const string StateRescueDone = "Kurtarılanlar alanda: masada rapor ver ya da devam et.";
+    public const string StateAllRescued = "Herkes kurtarıldı. Koordinasyon masasına dön.";
+    public const string StateRescueStart = "Mahsur kalanları telsizle bildir ya da kıyıdaki botla kurtar.";
     // "Hızlı müdahale" sözleşmesinin hedef saha süresi (dk). İş tanımındaki araç aşınması sınırı bundan hesaplanır
     // (FieldPayout: gidiş-dönüş yol + sahada geçen her dakika); geçen süre görev panelinde gösterilir.
     public const float QuickResponseMinutes = 15f;
@@ -49,7 +56,11 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     public bool Succeeded { get; private set; }
     public int Reported { get; private set; }
     public int PeopleReported { get; private set; }
+    public bool RescueComplete { get { return FloodLink.RescueComplete; } }
+    public int PeopleRescued { get { return FloodLink.Progress != null ? FloodLink.Progress.Delivered : 0; } }
+    public string ObjectiveText { get; private set; } = "";
     public int GroupCount { get { return groups.Count; } }
+    public bool GroupsFromRescuables { get; private set; }
     public int Required { get { return Mathf.Max(1, Mathf.Min(requiredReports, groups.Count)); } }
     public string Hint { get; private set; } = "";
     public int WaterRespawns { get; private set; }
@@ -98,6 +109,29 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     private void CollectGroups()
     {
         groups.Clear();
+        GroupsFromRescuables = false;
+        var src = FloodLink.People;
+        if (src != null && src.Rescuables != null && src.Rescuables.Count > 0)
+        {
+            GroupsFromRescuables = true;
+            var byRescueKey = new Dictionary<int, Group>();
+            for (int i = 0; i < src.Rescuables.Count; i++)
+            {
+                var r = src.Rescuables[i];
+                if (r == null || (r is Object obj && obj == null) || r.Root == null) continue;
+                int key = r.GroupKey >= 0 ? r.GroupKey : -1 - i;
+                if (!byRescueKey.TryGetValue(key, out var g))
+                {
+                    g = new Group { key = key, where = r.SpotLabel, whereAt = r.SpotLabel + "da", top = new Vector3(0f, float.NegativeInfinity, 0f) };
+                    byRescueKey[key] = g; groups.Add(g);
+                }
+                g.center += r.Root.position; g.count++;
+                g.members.Add(r.Root);
+                if (r.Root.position.y > g.top.y) g.top = r.Root.position;
+            }
+            foreach (var g in groups) { g.center /= Mathf.Max(1, g.count); g.center += Vector3.up * 1.1f; }
+            return;
+        }
         var anim = FindAnyObjectByType<PeopleAnimator>();
         if (anim == null) return;
         var byKey = new Dictionary<int, Group>();
@@ -122,6 +156,23 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
         foreach (var g in groups) { g.center /= Mathf.Max(1, g.count); g.center += Vector3.up * 1.1f; }
     }
 
+    public void RefreshGroups()
+    {
+        var reported = new Dictionary<int, GameObject>();
+        foreach (var g in groups) if (g.reported) reported[g.key] = g.beacon;
+        CollectGroups();
+        aimed = null;
+        foreach (var g in groups)
+            if (reported.TryGetValue(g.key, out var beacon))
+            {
+                g.reported = true;
+                g.beacon = beacon;
+                reported.Remove(g.key);
+            }
+        foreach (var beacon in reported.Values)
+            if (beacon != null) Destroy(beacon);
+    }
+
     private void Update()
     {
         if (!IsFinished) Elapsed += Time.deltaTime;
@@ -131,9 +182,20 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
         Hint = "";
         var kb = Keyboard.current;
         bool press = kb != null && kb.eKey.wasPressedThisFrame;
-        if (!IsFinished)
+        if (FloodLink.OwnsInteract)
         {
-            if (Reported < Required)
+            press = false;
+            Hint = FloodLink.Interaction.Hint ?? "";
+        }
+        else if (!IsFinished)
+        {
+            bool deskOk = Reported >= Required || RescueComplete;
+            if (deskOk && NearDesk())
+            {
+                Hint = HintDesk;
+                if (press) TryFinishAtDesk();
+            }
+            else if (Reported < Required)
             {
                 aimed = FindAimed();
                 if (aimed != null)
@@ -141,11 +203,6 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
                     Hint = HintReportPrefix + aimed.where + " · " + aimed.count + " kişi)";
                     if (press) Report(aimed);
                 }
-            }
-            else if (NearDesk())
-            {
-                Hint = HintDesk;
-                if (press) TryFinishAtDesk();
             }
         }
         UpdateHud();
@@ -162,7 +219,7 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
         Group best = null; float bestScore = float.PositiveInfinity;
         foreach (var g in groups)
         {
-            if (g.reported) continue;
+            if (g.reported || FloodLink.IsRescueGroup(g.key)) continue;
             Vector3 d = g.center - o;
             float dist = d.magnitude;
             if (dist > reportRange || dist < 0.5f) continue;
@@ -212,6 +269,8 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     // ---- doğrulama ve dış çağrılar (SelVadisiVerify) ----
 
     public Vector3 GroupCenter(int i) { return groups[i].center; }
+    public int GroupKey(int i) { return groups[i].key; }
+    public string GroupWhere(int i) { return groups[i].where; }
     public bool GroupReported(int i) { return groups[i].reported; }
     public int GroupSize(int i) { return groups[i].count; }
     public IReadOnlyList<Transform> GroupMembers(int i) { return groups[i].members; }
@@ -231,9 +290,13 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     // Yeterli aile bildirildiyse ve oyuncu masadaysa görevi başarıyla bitirir.
     public bool TryFinishAtDesk()
     {
-        if (IsFinished || Reported < Required || !NearDesk()) return false;
-        IsFinished = true; Succeeded = true;
-        GameNotice.Show("Rapor verildi: " + Reported + " aile, " + PeopleReported + " kişi. Ekipler yönlendiriliyor.");
+        if (IsFinished || !(Reported >= Required || RescueComplete) || !NearDesk()) return false;
+        IsFinished = Succeeded = true;
+        if (RescueComplete)
+            GameNotice.Show(NoticeRescueReport + PeopleRescued + " kişi bot ile kurtarıldı." +
+                (Reported > 0 ? " Telsiz: " + Reported + " grup." : ""));
+        else
+            GameNotice.Show("Rapor verildi: " + Reported + " grup, " + PeopleReported + " kişi. Ekipler yönlendiriliyor.");
         return true;
     }
 
@@ -247,6 +310,7 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     // Derin suya giren oyuncu kurtarma alanında doğar (akıntı ölümcül; yüzme yok).
     private void GuardWater()
     {
+        if (FloodLink.PlayerAboard) return;
         if (player == null || fallRespawn == null || Time.time - lastRespawn < 1.5f) return;
         // yere yığılmış oyuncunun kökü donar; derinliği gövdenin düştüğü yerden ölç
         Vector3 p = player.IsDown && player.knockdown != null ? player.knockdown.GroundPosition : player.transform.position;
@@ -264,6 +328,7 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     // Sert düşüş (3 m+) oyuncuyu yere yığar; Bölüm 1'deki yardımcı robot burada yok, kendi kendine kalkma da yok.
     private void GuardDowned()
     {
+        if (FloodLink.PlayerAboard) return;
         if (player == null || fallRespawn == null || player.knockdown == null || !player.IsDown) return;
         if (Time.time - player.knockdown.DownSince < downedRespawnSeconds || Time.time - lastRespawn < 1.5f) return;
         lastRespawn = Time.time;
@@ -350,19 +415,28 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     private void UpdateHud()
     {
         if (objectiveText == null) return;
+        var progress = FloodLink.Progress;
+        bool showRescue = progress != null && progress.TargetCount > 0;
         string state;
         if (IsFinished) state = Succeeded ? "Görev tamamlandı. Ekipler yönlendiriliyor." : "Görev bitti.";
-        else if (Reported < Required) state = "Çatılara ve balkonlara bak, mahsur kalanları E ile telsizle bildir.";
-        else state = "Yeterli aile bildirildi. Kurtarma alanındaki koordinasyon masasına dön.";
+        else if (showRescue && progress.AllDelivered) state = StateAllRescued;
+        else if (RescueComplete) state = StateRescueDone;
+        else if (Reported < Required) state = showRescue ? StateRescueStart : "Çatılara ve balkonlara bak, mahsur kalanları E ile telsizle bildir.";
+        else state = "Yeterli grup bildirildi. Kurtarma alanındaki koordinasyon masasına dön.";
         string clock = "Süre " + Clock(Elapsed);
         if (!IsFinished) clock += Elapsed <= QuickResponseMinutes * 60f
             ? "   ·   Hızlı müdahale hedefi: " + QuickResponseMinutes.ToString("0") + " dk"
             : "   ·   <color=#ffb080>Hızlı müdahale süresi doldu</color>";
-        objectiveText.text = "<b>" + Title + "</b>\nBildirilen aile: " + Reported + " / " + Required + "   ·   Kişi: " + PeopleReported + "\n" + clock + "\n" + state;
+        string rescue = showRescue ? HudRescuePrefix + progress.Delivered + " / " + progress.TargetCount +
+            "   ·   Botta: " + progress.Aboard + (!string.IsNullOrEmpty(progress.TargetLabel) ? "   ·   hedef: mavi işaret" : "") + "\n" : "";
+        var panel = (RectTransform)objectiveText.transform.parent;
+        panel.sizeDelta = new Vector2(panel.sizeDelta.x, showRescue ? 214f : 180f);
+        objectiveText.text = "<b>" + Title + "</b>\nBildirilen grup: " + Reported + " / " + Required + "   ·   Kişi: " + PeopleReported + "\n" + rescue + clock + "\n" + state;
         bool showHint = !string.IsNullOrEmpty(Hint);
         hintText.transform.parent.gameObject.SetActive(showHint);
         hintText.text = Hint;
         noticeText.gameObject.SetActive(Time.time < noticeUntil);
+        ObjectiveText = objectiveText.text;
     }
 
     private static string Clock(float seconds)
