@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using CompanySim;
+using RescueFlood;
 using SelVadisi;
 using SelVadisi.EditorBuild;
 using UnityEditor;
@@ -13,7 +14,7 @@ using UnityEngine;
 
 // Sel Vadisi saha görevi kabul testi (Rescue Team düzeni: Run → 'SELVADISI VERIFY OK', rapor Captures/SelVadisi).
 // (a) veri: iş, ek katalog, Build Settings, diğer işler. (b) sahne: kamera, oyuncu, görev, dinleyici.
-// (c) Play: aileler ve kıyıdan ulaşılabilirlik, bildirme, masada rapor, sahte köprü oturumunda FieldMissionTracker sonucu,
+// (c) Play: gruplar (köylüler) ve kıyıdan ulaşılabilirlik, bildirme, masada rapor, sahte köprü oturumunda FieldMissionTracker sonucu,
 //     derin suda yeniden doğma.
 // Batchmode: Unity.exe -batchmode -projectPath ... -executeMethod SelVadisiVerify.Run -logFile <dosya>
 public static class SelVadisiVerify
@@ -99,6 +100,17 @@ public static class SelVadisiVerify
             var m = UnityEngine.Object.FindAnyObjectByType<SelVadisiMission>(FindObjectsInactive.Include);
             Check("(b) SelVadisiMission: masa, oyuncu, yeniden doğma, işaret malzemesi", m != null && m.reportDesk != null && m.player != null && m.fallRespawn != null && m.beaconMaterial != null,
                 m != null ? "gereken " + m.requiredReports : "yok");
+            // sel ilk dilimi: köylüler kurulu (20 kurtarılacak + dekor), arkadaşın prosedürel figürleri kapalı
+            var villagerRoots = EditorSceneManager.GetActiveScene().GetRootGameObjects().Where(g => g.name == FloodSliceLayout.VillagersRootName).ToList();
+            var roster = villagerRoots.Count == 1 ? villagerRoots[0].GetComponent<FloodVillagerRoster>() : null;
+            var friends = UnityEngine.Object.FindObjectsByType<PeopleAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            int rescuables = roster != null ? roster.Rescuables.Count : 0, decor = roster != null && roster.decor != null ? roster.decor.Count(d => d != null) : 0;
+            Check("(b) köylüler kurulu, arkadaşın figürleri kapalı",
+                villagerRoots.Count == 1 && roster != null && rescuables == FloodSliceLayout.RescuePeople &&
+                decor >= FloodSliceLayout.DecorPeopleMin && decor <= FloodSliceLayout.DecorPeopleMax &&
+                friends.Length >= 1 && friends.All(f => !f.gameObject.activeInHierarchy),
+                FloodSliceLayout.VillagersRootName + " kökü " + villagerRoots.Count + ", köylü " + rescuables + " / " + FloodSliceLayout.RescuePeople + ", dekor " + decor +
+                ", figür kökü " + friends.Length + " (etkin " + friends.Count(f => f.gameObject.activeInHierarchy) + ")");
         }
         catch (Exception e) { Fail("hazırlık: " + e); Finish(); return; }
 
@@ -139,13 +151,20 @@ public static class SelVadisiVerify
                     Check("(c) oyuncu doğduğu yerde duruyor (düşmedi, suya girmedi)", stayed,
                         player != null && fall != null && mission != null ? V(player.transform.position) + " doğma " + V(spawnPos) + ", düşme " + fall.Respawns + ", su " + mission.WaterRespawns + ", yere yığıldı " + player.IsDown : "");
                     if (!stayed) foreach (var tr in startTrace) Line("    başlangıç " + tr);
-                    Check("(c) çatı/balkon aileleri bulundu", mission.GroupCount >= 4 && mission.Required >= 4 && mission.Required <= mission.GroupCount, mission.GroupCount + " aile, gereken " + mission.Required);
+                    int groupPeople = 0;
+                    for (int gi = 0; gi < mission.GroupCount; gi++) groupPeople += mission.GroupSize(gi);
+                    Check("(c) çatı/balkon grupları bulundu (köylüler)",
+                        mission.GroupsFromRescuables && mission.GroupCount >= FloodSliceLayout.RescueGroupsMin && mission.GroupCount <= FloodSliceLayout.RescueGroupsWarnMax &&
+                        mission.Required == FloodSliceLayout.RequiredReports(mission.GroupCount) && groupPeople == FloodSliceLayout.RescuePeople,
+                        mission.GroupCount + " grup, " + groupPeople + " kişi, gereken " + mission.Required + " (beklenen " + FloodSliceLayout.RequiredReports(mission.GroupCount) + "), köylülerden " + mission.GroupsFromRescuables);
+                    if (mission.GroupCount > FloodSliceLayout.RescueGroupsMax && mission.GroupCount <= FloodSliceLayout.RescueGroupsWarnMax)
+                        Line("UYARI (c) grup sayısı " + mission.GroupCount + " hedef aralığın (" + FloodSliceLayout.RescueGroupsMin + "-" + FloodSliceLayout.RescueGroupsMax + ") üstünde");
                     Reachability();
                     stage = 2;
                     break;
                 case 2:
-                    // Oyuncu kıyıda dolaşıp bakar: her aile önce en yakın kuru noktadan, görüş kapalıysa menzildeki başka kuru
-                    // noktalardan denenir (E ile bildirmedeki görüş hattı kuralı geçerli). Tüm aileler için görünürlük sayılır.
+                    // Oyuncu kıyıda dolaşıp bakar: her grup önce en yakın kuru noktadan, görüş kapalıysa menzildeki başka kuru
+                    // noktalardan denenir (E ile bildirmedeki görüş hattı kuralı geçerli). Tüm gruplar için görünürlük sayılır.
                     int nearOk = 0, anyOk = 0;
                     var blockers = new Dictionary<string, int>();
                     var order = Enumerable.Range(0, mission.GroupCount).OrderBy(i => NearestDry(mission.GroupCenter(i)).dist).ToList();
@@ -170,12 +189,12 @@ public static class SelVadisiVerify
                         anyOk++;
                         if (mission.Reported < mission.Required && !mission.GroupReported(i)) mission.ReportAlong(seen.Value, c - seen.Value);
                     }
-                    Line("  görüş hattı: en yakın kuru noktadan " + nearOk + ", kıyıda dolaşınca " + anyOk + " / " + mission.GroupCount + " aile görülüyor");
+                    Line("  görüş hattı: en yakın kuru noktadan " + nearOk + ", kıyıda dolaşınca " + anyOk + " / " + mission.GroupCount + " grup görülüyor");
                     Line("  en yakın noktada görüşü kesen: " + string.Join(", ", blockers.OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key + " ×" + kv.Value)));
-                    // evlerin arkasında kalan aileler bildirilemez (görüş hattı); görev gerekenin en az iki katı seçenek bırakmalı
-                    Check("(c) kıyıdan görülebilen aile, gerekenin en az iki katı (görüş hattı)", anyOk >= 2 * mission.Required, anyOk + " / " + mission.GroupCount + ", gereken " + mission.Required);
-                    Check("(c) gereken aileler kıyıdan bildirildi", mission.Reported >= mission.Required, mission.Reported + " / " + mission.Required + " aile, " + mission.PeopleReported + " kişi");
-                    Check("(c) bildirilen ailelere işaret kondu", UnityEngine.Object.FindObjectsByType<SelVadisiBeacon>().Length == mission.Reported, "");
+                    // evlerin arkasında kalan gruplar bildirilemez (görüş hattı); görev gerekenin en az iki katı seçenek bırakmalı
+                    Check("(c) kıyıdan görülebilen grup, gerekenin en az iki katı (görüş hattı)", anyOk >= 2 * mission.Required, anyOk + " / " + mission.GroupCount + ", gereken " + mission.Required);
+                    Check("(c) gereken gruplar kıyıdan bildirildi", mission.Reported >= mission.Required, mission.Reported + " / " + mission.Required + " grup, " + mission.PeopleReported + " kişi");
+                    Check("(c) bildirilen gruplara işaret kondu", UnityEngine.Object.FindObjectsByType<SelVadisiBeacon>().Length == mission.Reported, "");
                     // masaya git ve rapor ver
                     Vector3 desk = mission.reportDesk.position + new Vector3(-1.2f, 0.05f, -0.6f);
                     player.Teleport(desk, Quaternion.identity);
@@ -218,7 +237,7 @@ public static class SelVadisiVerify
         }
     }
 
-    // Kuru zemin örnekleri (sel suyunun en az 0.3 m üstü) ve her ailenin en yakın kuru noktaya uzaklığı.
+    // Kuru zemin örnekleri (sel suyunun en az 0.3 m üstü) ve her grubun en yakın kuru noktaya uzaklığı.
     private static void Reachability()
     {
         dry = new List<Vector3>();
@@ -232,8 +251,8 @@ public static class SelVadisiVerify
         Line("  kıyıdan uzaklık (m): en yakın " + (dists.Count > 0 ? dists[0].ToString("F0", Inv) : "-") + ", ortanca " + (dists.Count > 0 ? dists[dists.Count / 2].ToString("F0", Inv) : "-") +
              ", en uzak " + (dists.Count > 0 ? dists[dists.Count - 1].ToString("F0", Inv) : "-") + " | ≤75: " + in75 + ", ≤100: " + in100 + ", ≤120: " + in120 + " / " + dists.Count +
              " | menzil " + mission.reportRange.ToString("F0", Inv));
-        Check("(c) gereken sayıda aile bildirme menzilinde kıyıdan görülebilir", dists.Count(d => d <= mission.reportRange - 2f) >= mission.Required,
-            dists.Count(d => d <= mission.reportRange - 2f) + " aile menzilde, gereken " + mission.Required);
+        Check("(c) gereken sayıda grup bildirme menzilinde kıyıdan görülebilir", dists.Count(d => d <= mission.reportRange - 2f) >= mission.Required,
+            dists.Count(d => d <= mission.reportRange - 2f) + " grup menzilde, gereken " + mission.Required);
     }
 
     // c'ye göz yüksekliğinden r içinde kalan kuru noktalar, yakından uzağa, en çok max tane (listeye yayılmış)
@@ -257,7 +276,7 @@ public static class SelVadisiVerify
             var hit = Physics.RaycastAll(eye, d / len, len - 0.25f, ~0, QueryTriggerInteraction.Ignore)
                 .Where(h => player == null || !h.collider.transform.IsChildOf(player.transform)).OrderBy(h => h.distance).FirstOrDefault();
             if (hit.collider == null) return "yok";
-            string where = hit.distance < 3f ? "gözün dibinde" : len - hit.distance < 3f ? "ailenin dibinde" : "arada";
+            string where = hit.distance < 3f ? "gözün dibinde" : len - hit.distance < 3f ? "grubun dibinde" : "arada";
             return hit.collider.name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '_', '.', ' ') + " (" + where + ")";
         }
         return "-";
