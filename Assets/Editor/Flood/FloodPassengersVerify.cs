@@ -155,8 +155,16 @@ public static class FloodPassengersVerify
 
     private static void OnLog(string message, string trace, LogType type)
     {
-        if (running && (type == LogType.Exception || type == LogType.Error || type == LogType.Assert))
-            Fail("Unity " + type + ": " + message + "\n" + trace);
+        if (!running || (type != LogType.Exception && type != LogType.Error && type != LogType.Assert)) return;
+        // Batch açılışında editörün arama dizini (SearchInit/SearchDatabase) bilinen, zararsız bir istisna atar;
+        // yalnız bu yığın yolu ayıklanır, kaydı rapora yazılır.
+        string all = message + "\n" + trace;
+        if (all.Contains("UnityEditor.Search.SearchDatabase") && all.Contains("UnityEditor.Search.SearchInit"))
+        {
+            Line("YOK SAYILDI (editör arama dizini): " + message);
+            return;
+        }
+        Fail("Unity " + type + ": " + message + "\n" + trace);
     }
 
     internal static void Tick()
@@ -428,7 +436,8 @@ public static class FloodPassengersVerify
             Check("F9 Rescue.meta değişmedi", MetaHash() == SessionState.GetString(Key + "rescueMeta", "-"), RescueMeta);
         }
         catch (Exception e) { Fail("F9 meta: " + e); }
-        Line("F9 git status --porcelain: ŞEFE DEVREDİLDİ (bu doğrulayıcı git çalıştırmaz; sahip dosyalar/ignore denetimi ayrı).");
+        try { CheckGitStatus(); }
+        catch (Exception e) { Fail("F9 git status: " + e.Message); }
         running = false;
         Line("Kontrol: " + checks + ", başarısız: " + failed + ", Play turu: " + round);
         Line(failed == 0 ? "FLOODPASSENGERS VERIFY OK" : "FLOODPASSENGERS VERIFY FAILED");
@@ -437,6 +446,40 @@ public static class FloodPassengersVerify
         File.WriteAllText(ReportPath, report.ToString(), new UTF8Encoding(false));
         Debug.Log(report.ToString());
         if (batch) EditorApplication.delayCall += () => EditorApplication.Exit(failed == 0 ? 0 : 1);
+    }
+
+    // Değişebilecek tek yollar N2'nin sahip dosyaları; gitignore'daki yollar (Captures, Library, Generated…) porcelain'de görünmez.
+    private static readonly string[] OwnedPaths =
+    {
+        "Assets/Scripts/Flood/Rescue/FloodPassengers.cs", "Assets/Scripts/Flood/Rescue/FloodPassengers.cs.meta",
+        "Assets/Editor/Flood/FloodPassengersVerify.cs", "Assets/Editor/Flood/FloodPassengersVerify.cs.meta",
+        "Assets/Scripts/Mission/SelVadisiMission.cs", "Assets/Editor/Flood/FloodMissionLinkVerify.cs",
+        "Assets/Scripts/Flood/Rescue/", // izlenmeyen klasör olarak görünürse (sahip dosyalar henüz eklenmemiş)
+    };
+
+    private static void CheckGitStatus()
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("git", "status --porcelain")
+        {
+            WorkingDirectory = Directory.GetCurrentDirectory(), UseShellExecute = false, RedirectStandardOutput = true,
+            RedirectStandardError = true, CreateNoWindow = true,
+        };
+        string output;
+        using (var p = System.Diagnostics.Process.Start(psi))
+        {
+            output = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(30000);
+            Require(p.ExitCode == 0, "çıkış kodu " + p.ExitCode + ": " + p.StandardError.ReadToEnd());
+        }
+        var lines = output.Replace("\r", "").Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        var foreign = new List<string>();
+        foreach (string l in lines)
+        {
+            string path = l.Length > 3 ? l.Substring(3).Trim('"') : l;
+            if (Array.IndexOf(OwnedPaths, path) < 0) foreign.Add(l);
+        }
+        Check("F9 git status --porcelain: yalnız sahip dosyalar", foreign.Count == 0,
+            foreign.Count + " yabancı satır; tüm çıktı: " + (lines.Length == 0 ? "(temiz)" : string.Join(" | ", lines)));
     }
 
     private static string MetaHash()

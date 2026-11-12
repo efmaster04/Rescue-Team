@@ -310,8 +310,8 @@ public static class FloodMissionLinkVerify
                 "grup " + group + ", anahtar " + mission.GroupKey(group) + ", engel " + blocked + ", serbest " + allowed);
             int reportedKey = mission.GroupKey(group);
             var beacons = UnityEngine.Object.FindObjectsByType<SelVadisiBeacon>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            var beaconIds = new HashSet<int>();
-            foreach (var beacon in beacons) beaconIds.Add(beacon.GetInstanceID());
+            // Kimlik: nesne referansı (Unity 6000.6'da GetInstanceID kaldırıldı).
+            var beaconIds = new HashSet<SelVadisiBeacon>(beacons);
             int reported = mission.Reported, peopleReported = mission.PeopleReported;
             FloodLink.People = source;
             mission.RefreshGroups();
@@ -320,7 +320,7 @@ public static class FloodMissionLinkVerify
             for (int i = 0; i < mission.GroupCount; i++)
                 if (mission.GroupKey(i) == reportedKey) kept = mission.GroupReported(i);
             beacons = UnityEngine.Object.FindObjectsByType<SelVadisiBeacon>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            foreach (var beacon in beacons) sameBeacons &= beaconIds.Contains(beacon.GetInstanceID());
+            foreach (var beacon in beacons) sameBeacons &= beaconIds.Contains(beacon);
             Check("M0 RefreshGroups bildirimi ve işareti korur", kept && sameBeacons && beacons.Length == beaconIds.Count &&
                 mission.Reported == reported && mission.PeopleReported == peopleReported,
                 "anahtar " + reportedKey + ", işaret " + beacons.Length + ", bildirilen " + mission.Reported);

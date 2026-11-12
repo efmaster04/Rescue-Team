@@ -221,8 +221,9 @@ namespace RescueFlood
                 {
                     var t = transfers[i];
                     if (t.flying) continue;
-                    nextStart = now + (t.board ? boardInterval : unloadInterval);
-                    if (!StartFlight(t, now))
+                    // Başarısız aktarım aralık harcamaz (P3): yuvası bırakılır, sıradaki bir sonraki karede dener.
+                    if (StartFlight(t, now)) nextStart = now + (t.board ? boardInterval : unloadInterval);
+                    else
                     {
                         if (t.board) FreeSlot(t.person, t.slot);
                         transfers.Remove(t);
@@ -279,7 +280,7 @@ namespace RescueFlood
             p.Root.localPosition = Vector3.zero; p.Root.localRotation = Quaternion.identity;
             p.SetRescuePose(RescuePose.Seated, t.slot);
             float mass = p.Mass;
-            host.Payload += mass;
+            if (HostAlive) host.Payload += mass;
             aboardMass[p] = mass; aboardSlot[p] = t.slot; aboard.Add(p);
             Boarded?.Invoke(p);
         }
