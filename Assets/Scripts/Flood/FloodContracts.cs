@@ -1,11 +1,13 @@
-// Assets/Scripts/Flood/FloodContracts.cs  (şef ekler, dalga 0; UTF-8, LF)
+// Assets/Scripts/Flood/FloodContracts.cs  (şef; v2 = köylü karakterleri; UTF-8 BOM'suz, LF)
+using System.Collections.Generic;
 using SelVadisi;
 using UnityEngine;
 
-// Sel ilk dilimi (bot + tek çatı ailesi) ortak sözleşmesi. Paketler yalnız buradaki imzalara ve
-// kendi brief'lerindeki "ARAYÜZ" bölümüne güvenir.
+// Sel ilk dilimi (bot + köylü grupları) ortak sözleşmesi. Paketler yalnız buradaki imzalara ve
+// kendi brief'lerindeki "ARAYÜZ" bölümüne güvenir. v2: kurtarılacak kişi karakterden bağımsızdır (IFloodRescuable);
+// hiçbir imza arkadaşın prosedürel figürlerine (PeopleAnimator / Person) bağlı değildir.
 // Proje: Enter Play Mode'da domain reload VE sahne reload kapalı (EditorSettings m_EnterPlayModeOptions 3).
-//  - Statikler RuntimeInitializeLoadType.SubsystemRegistration'da sıfırlanır.
+//  - Statikler RuntimeInitializeLoadType.SubsystemRegistration'da sıfırlanır. İçeriği değiştirilebilir statik dizi yok.
 //  - Edit modunda kurulan durum oyuna ve kayda yalnız [SerializeField]/public serileşen alanlarla geçer;
 //    Awake/OnEnable bu alanlardan idempotent ilkler (edit modunda Awake'e güvenilmez).
 namespace RescueFlood
@@ -77,31 +79,75 @@ namespace RescueFlood
         bool PlayerAboard { get; }
         /// Bu karede E bir sel eylemine gidiyor (ipucu bir eylem).
         bool HasAction { get; }
-        /// Gösterilecek ipucu ("" = yok). Eylem değil bilgi de olabilir ("Aile bota biniyor…").
+        /// Gösterilecek ipucu ("" = yok). Eylem değil bilgi de olabilir ("Bota biniyorlar…").
         string Hint { get; }
         /// E'nin bir sel eylemine harcandığı son Time.frameCount (-1 = hiç).
         int ConsumedFrame { get; }
     }
 
-    /// Kurtarma sayacı (görev HUD'u, masada bitiş, telsiz akışından hedef ailenin ayıklanması).
+    /// Kurtarılacak kişinin aşaması. FloodPassengers çağırır; kişi yalnız kendi alt hiyerarşisini (model, Animator) günceller.
+    public enum RescuePose
+    {
+        Waiting = 0,    // çatıda/balkonda bekliyor (ayakta, ara ara el sallar)
+        Transfer = 1,   // yaylı aktarımda (kök dünyada serbest; FloodPassengers taşır)
+        Seated = 2,     // bot yuvasında (kök yuvaya yerel sıfırla bağlı)
+        Delivered = 3,  // kurtarma alanında, indirme noktasında ayakta bekler
+    }
+
+    /// Kurtarılacak kişi (karakterden bağımsız). Kök = ayak tabanı hizası, +Z = kişinin önü.
+    public interface IFloodRescuable
+    {
+        Transform Root { get; }
+        /// Grup anahtarı (>= 0). Aynı anahtarlı kişiler tek grup: telsiz bildirimi ve bot hedefi grup bazında.
+        int GroupKey { get; }
+        /// Yer etiketi: "Çatı" ya da "Balkon" (telsiz ve HUD metinleri).
+        string SpotLabel { get; }
+        /// Kütle (kg): botta IFloodPassengerHost.Payload'a eklenir, inince çıkarılır.
+        float Mass { get; }
+        /// Bota alınma sırası (küçük önce; eşitlikte verilen listedeki sıra). Önce alınan önce oturak yuvasına oturur.
+        int BoardOrder { get; }
+        RescuePose Pose { get; }
+        /// Aşama değişimi. Transfer: kök serbest bırakılmadan hemen önce. Seated: kök yuvaya yerel sıfırla bağlandıktan SONRA
+        /// (slot = yuva indeksi). Delivered: kök indirme noktasına konduktan SONRA. Seated dışında slot = -1.
+        /// Kişi kökün konumuna, dönüşüne ve ebeveynine dokunmaz.
+        void SetRescuePose(RescuePose pose, int slot);
+    }
+
+    /// Sahnedeki kurtarılacak kişiler (dekor kişiler dahil değil). FloodLink.People üzerinden okunur.
+    public interface IFloodRescuableSource
+    {
+        IReadOnlyList<IFloodRescuable> Rescuables { get; }
+    }
+
+    /// Kurtarma sayacı (görev HUD'u, masada bitiş, telsiz akışından bot gruplarının ayıklanması).
     public interface IFloodRescueProgress
     {
+        /// Toplam kurtarılacak kişi (dilimde FloodSliceLayout.RescuePeople). 0 = bot kurtarma yok.
         int TargetCount { get; }
+        /// Kurtarma alanına indirilen kişi.
         int Delivered { get; }
+        /// Botta oturan + aktarımda olan kişi.
         int Aboard { get; }
+        /// Delivered >= TargetCount (TargetCount > 0 iken).
         bool AllDelivered { get; }
-        /// Örn. "Çatı · 4 kişi"; hedef yoksa "".
+        /// Sıradaki hedef grup, örn. "Çatı · 3 kişi"; hedef yoksa "".
         string TargetLabel { get; }
-        /// Hedef ailenin grup anahtarı = PeopleAnimator Person.group (SelVadisiMission grup anahtarıyla aynı). Hedef yoksa int.MinValue.
+        /// Sıradaki hedef grubun anahtarı (IFloodRescuable.GroupKey). Hedef yoksa int.MinValue.
         int TargetGroupKey { get; }
-        /// Hedef aileden en az bir kişi çatıdan ayrıldı (uçuşta, botta ya da indirildi).
+        /// Hedef gruptan en az bir kişi yerinden ayrıldı.
         bool TargetTouched { get; }
+        /// Bütün üyeleri kurtarma alanına indirilmiş grup sayısı.
+        int GroupsDelivered { get; }
+        /// Bu grubun en az bir üyesi yerinden ayrıldı (aktarımda, botta ya da indirildi).
+        bool IsGroupTouched(int groupKey);
     }
 
     public static class FloodLink
     {
         public static IFloodInteraction Interaction;
         public static IFloodRescueProgress Progress;
+        /// Köylü kaynağı: FloodVillagerRoster OnEnable'da atar, OnDisable'da (kendisiyse) siler. null: görev eski kaynağa döner.
+        public static IFloodRescuableSource People;
 
         public static bool PlayerAboard { get { return Interaction != null && Interaction.PlayerAboard; } }
         /// Bu karede E sel diliminin: görev kendi E'sini (telsiz/masa) kullanmamalı.
@@ -109,15 +155,16 @@ namespace RescueFlood
         {
             get { return Interaction != null && (Interaction.PlayerAboard || Interaction.HasAction || Interaction.ConsumedFrame == Time.frameCount); }
         }
-        public static bool RescueComplete { get { return Progress != null && Progress.TargetCount > 0 && Progress.AllDelivered; } }
+        /// Masada bitirmeye yeter: en az bir grup tamamen kurtarma alanında (kalanlar isteğe bağlı).
+        public static bool RescueComplete { get { return Progress != null && Progress.TargetCount > 0 && Progress.GroupsDelivered >= 1; } }
         /// Bu grup bot ile kurtarılmaya başlandı: telsiz akışı onu artık bildirmez.
         public static bool IsRescueGroup(int groupKey)
         {
-            return Progress != null && Progress.TargetCount > 0 && Progress.TargetTouched && Progress.TargetGroupKey == groupKey;
+            return Progress != null && Progress.TargetCount > 0 && Progress.IsGroupTouched(groupKey);
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetStatics() { Interaction = null; Progress = null; }
+        private static void ResetStatics() { Interaction = null; Progress = null; People = null; }
     }
 
     /// Bot ölçüleri BOT KÖKÜ çerçevesinde: +Z pruva, +Y yukarı, +X sancak; kök = gövde tabanı ortası (FBX KB00 orijini).
@@ -158,7 +205,7 @@ namespace RescueFlood
         public static readonly Vector3 TowLocal = new Vector3(0f, 0.412f, 2.291f);
         public static readonly Vector3 SteeringAxisLocal = new Vector3(0f, 0.887f, -0.535f);
 
-        /// Yolcu yuvaları (kök yerel). 0-1: ön oturak (yüz pruvaya, oturakta oturur), 2-3: pruva zemini (yerde dizlerine sarılı oturur).
+        /// Yolcu yuvaları (kök yerel). 0-1: ön oturak (yüz pruvaya, oturakta oturur), 2-3: pruva zemini (yerde).
         /// Ölçüt: oturakta oturanın ayak ucu z ~1.03; pruva oturanının kalça arkası z ~1.13; pruvada ayak ucu z ~1.78 (iç genişlik ±0.46).
         public static readonly Vector3[] SlotLocal =
         {
@@ -167,7 +214,18 @@ namespace RescueFlood
         };
         public static readonly float[] SlotYawDeg = { 0f, 0f, 0f, 0f };
         public static readonly bool[] SlotOnBench = { true, true, false, false };
-        /// Person.seatH değeri: oturakta oturak üstü - yuva y (0.292), zeminde 0.
+
+        /// Kullanılan yuvalar (bit i = yuva i). Köylü oturma ölçümü (FloodVillagerVerify V5/V6) bir yuva türünde tutmazsa
+        /// şef o türün iki bitini kapatır (oturak 0b1100, zemin 0b0011: kapasite 2). Kapalı yuvaya kimse oturtulmaz; bot yine
+        /// 4 yuva Transform'u üretir. Değişmez sabittir: testler kendi örnek alanıyla (FloodPassengers.slotMaskOverride) daraltır.
+        public const int SlotEnabledMask = 0b1111;
+        public static bool SlotEnabled(int i) { return SlotEnabledIn(SlotEnabledMask, i); }
+        public static bool SlotEnabledIn(int mask, int i) { return i >= 0 && i < PassengerSlots && (mask & (1 << i)) != 0; }
+        public static int EnabledSlotCount
+        {
+            get { int n = 0; for (int i = 0; i < PassengerSlots; i++) if (SlotEnabled(i)) n++; return n; }
+        }
+        /// Oturak üstünün yuva y'sine göre yüksekliği: oturakta SeatTopY - yuva y (0.292), zeminde 0.
         public static float SlotSeatHeight(int i) { return SlotOnBench[i] ? SeatTopY - SlotLocal[i].y : 0f; }
 
         /// İç zemin üstü y (bot yerel), merkez hattında, bot z'ye göre (KB02 köşe ölçümü; pruvaya doğru yükselir).
@@ -189,7 +247,7 @@ namespace RescueFlood
         }
     }
 
-    /// Kurtarma alanı (Pad) yerleşimi; Valley analitik olduğu için her makinede aynı sayılar.
+    /// Kurtarma alanı (Pad) yerleşimi ve dilim sayıları; Valley analitik olduğu için her makinede aynı sayılar.
     /// Pad bölgesinde (x <= PadEdgeX + 3) zemin gürültüsüz. z = -287'de: derinlik = 0.458 + 0.55 * (x - PadEdgeX); kıyı çizgisi x ~ PadEdgeX - 0.83;
     /// 0.75 m (GuardWater eşiği) x ~ PadEdgeX + 0.53.
     public static class FloodSliceLayout
@@ -199,7 +257,37 @@ namespace RescueFlood
         public const float MooringOffsetZ = -12f;     // Pad merkezine göre
         public const float MooringYawDeg = 0f;        // pruva +z (akıntıya karşı)
         public const float BoardingSpotOffsetX = -1.3f; // biniş/iniş noktası: kuru kıyı (zemin suyun ~0.26 m üstü), gövde kenarına 2.13 m
-        public const int DropPointCount = 8;
+        /// İndirme noktaları: 6 sütun x 4 sıra; her kurtarılan kendi noktasında kalır (20 <= 24).
+        /// Izgara x PadEdgeX-5.5..-11.5, z PadCenterZ-10..-5.8 (-285..-280.8): pompa (PadEdgeX-9, PadCenterZ-4) >= 1.8 m,
+        /// ızgaranın x aralığındaki pompa hortumları (z >= PadCenterZ-4.6) >= 1.2 m, koni (PadEdgeX-5.6, PadZ0+15.5) >= 1.5 m (SVBuild.Props RescuePad).
+        public const int DropPointCount = 24;
+        public const int DropPointColumns = 6;
+
+        // Dilim nesne adları (kurucu, görev ve doğrulamalar ortak kullanır)
+        public const string VillagersRootName = "Flood_Koyluler";             // köylüler + FloodVillagerRoster (kurucu sahibi)
+        public const string FriendPeopleRootName = "Insanlar (animasyonlu)";  // arkadaşın figür kökü (PeopleAnimator); kurucu yalnız yerleşim başarılıysa kapatır
+
+        // Köylüler: 12 varyant, dağıtım sırası (erkek/kadın, genç/yaşlı karışık). FBX SK_Villager_<ad>, prefab Villager_<ad>.
+        public const int VillagerVariantCount = 12;
+        private static readonly string[] villagerVariants =
+            { "Ciftci", "Teyze", "Dede", "Nine", "Balikci", "GencKadin", "Esnaf", "Anne", "GencErkek", "Ogrenci", "Muhtar", "Komsu" };
+        public static string VillagerVariant(int i) { return villagerVariants[((i % VillagerVariantCount) + VillagerVariantCount) % VillagerVariantCount]; }
+        public const string VillagerPrefabFolder = "Assets/Prefabs/Flood/";
+        public static string VillagerPrefabPath(string variant) { return VillagerPrefabFolder + "Villager_" + variant + ".prefab"; }
+
+        // Dilim sayıları
+        public const int RescuePeople = 20;
+        public const int RescueGroupsMin = 6, RescueGroupsMax = 7;   // hedef aralık
+        public const int RescueGroupsWarnMax = 10;                   // 8..10: UYARI ile kabul; < 6 ya da > 10: FAIL
+        public const int GroupSizeMin = 2, GroupSizeMax = 4;
+        public const int DecorPeopleMin = 5, DecorPeopleMax = 6;
+        public const float SpotMinSpacing = 0.7f;    // aynı gruptaki köylü kökleri arası en küçük yatay uzaklık (m)
+        public const float DecorMinSpacing = 0.8f;   // dekor köylü kökleri arası en küçük yatay uzaklık (m)
+        public const float DockDistanceMax = 400f;   // yanaşma noktasının demire en büyük yatay uzaklığı (m)
+        /// Telsizle bildirilmesi gereken grup sayısı (görev; 6-8 grupta 2, 9-10 grupta 3).
+        public static int RequiredReports(int groupCount) { return Mathf.Clamp(groupCount / 3, 2, 4); }
+        /// Kıyıdan (bildirme menzilinde) görülebilmesi gereken en az grup: gerekenin iki katı (SelVadisiVerify kuralı).
+        public static int VisibleGroupsMin(int groupCount) { return 2 * RequiredReports(groupCount); }
 
         public static float PadCenterZ { get { return (Valley.PadZ0 + Valley.PadZ1) * 0.5f; } }
 
@@ -215,11 +303,11 @@ namespace RescueFlood
             return new Vector3(x, Valley.TerrainHeight(x, z), z);
         }
 
-        /// i. indirme noktasının taban konumu (Pad figürlerinden kaçınma kaydırması kurucuda yapılır).
+        /// i. indirme noktasının taban konumu (0 <= i < DropPointCount; dekor köylülerden kaçınma kaydırması kurucuda yapılır).
         public static Vector3 DropPointBase(int i)
         {
-            float x = Valley.PadEdgeX - 5.5f - 1.2f * (i % 4);
-            float z = PadCenterZ + MooringOffsetZ + 2.0f + 1.4f * (i / 4);
+            float x = Valley.PadEdgeX - 5.5f - 1.2f * (i % DropPointColumns);
+            float z = PadCenterZ + MooringOffsetZ + 2.0f + 1.4f * (i / DropPointColumns);
             return new Vector3(x, Valley.TerrainHeight(x, z), z);
         }
     }

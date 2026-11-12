@@ -44,6 +44,8 @@ public static class FloodMissionLinkVerify
         public string TargetLabel { get; set; } = "Çatı · 3 kişi";
         public int TargetGroupKey { get; set; } = int.MinValue;
         public bool TargetTouched { get; set; }
+        public int GroupsDelivered { get { return AllDelivered ? 1 : 0; } }
+        public bool IsGroupTouched(int groupKey) { return TargetTouched && TargetGroupKey == groupKey; }
     }
 
     [MenuItem("Rescue Team/Sel Vadisi/Görev Bağını Doğrula")]
