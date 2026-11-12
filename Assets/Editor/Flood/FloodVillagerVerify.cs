@@ -83,6 +83,8 @@ public static class FloodVillagerVerify
         public int hipsLow, stateOk;
         public float overSurfaceMin = float.MaxValue, overSurfaceMax = float.MinValue;
         public SkinnedMeshRenderer[] head;
+        public float selfLeg = float.MaxValue, selfTorso = float.MaxValue, handKnee = float.MaxValue;   // bilgi: kendi önkolu ↔ kendi bacağı / gövdesi kapsül açıklığı, el ↔ diz pivot uzaklığı
+        public int armsOk;
         public float gx0, gx1, hx0, hx1;
     }
 
@@ -233,7 +235,7 @@ public static class FloodVillagerVerify
         if (ac == null) { Fail("V3 denetleyici", "yok: " + FloodVillagerBuilder.ControllerPath); return; }
         bool param = ac.parameters.Length == 1 && ac.parameters[0].name == FloodVillager.ParamPose && ac.parameters[0].type == AnimatorControllerParameterType.Int && ac.parameters[0].defaultInt == 0;
         Check("V3 parametre int Pose (0)", param, string.Join(", ", ac.parameters.Select(p => p.type + " " + p.name + "=" + p.defaultInt)));
-        var sm = ac.layers.Length == 1 ? ac.layers[0].stateMachine : null;
+        var sm = ac.layers.Length >= 1 ? ac.layers[0].stateMachine : null;
         if (sm == null) { Fail("V3 katman", ac.layers.Length + " katman"); return; }
         AnimationClip[] expected;
         try { expected = FloodVillagerBuilder.ExpectedClips(); }
@@ -267,6 +269,33 @@ public static class FloodVillagerVerify
         var wave = AssetDatabase.LoadAssetAtPath<AnimationClip>(FloodVillagerBuilder.WaveLoopPath);
         bool waveOk = wave != null && AnimationUtility.GetAnimationClipSettings(wave).loopTime && wave.length > 0.5f;
         Check("V3 Villager_WaveLoop loopTime ve süre > 0.5 sn", waveOk, wave != null ? "loopTime " + AnimationUtility.GetAnimationClipSettings(wave).loopTime + ", süre " + F3(wave.length) + " sn" : "yok");
+        if (wave != null)
+        {
+            float seam = FloodVillagerBuilder.WaveSeam(wave, out float travel);
+            Check("V3 (şef eki) el sallama: süre ∈ [1.0, 1.2] sn, döngü dikişinde el farkı ≤ 0.02 m (şaklama yok), el yolu > 0.01 m (örnekleme poz uyguladı)",
+                wave.length >= FloodVillagerBuilder.WaveLoopMinSeconds && wave.length <= FloodVillagerBuilder.WaveLoopMaxSeconds && seam <= FloodVillagerBuilder.WaveSeamMax && travel > 0.01f,
+                "süre " + F3(wave.length) + " sn, dikiş " + F4(seam) + " m, el yolu " + F3(travel) + " m, loopBlend " + AnimationUtility.GetAnimationClipSettings(wave).loopBlend);
+        }
+        // Kol katmanı (şef kararı): zemin yuvasında kollar maskeli üst katmanla FloorArmsClip'ten.
+        var mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(FloodVillagerBuilder.ArmsMaskPath);
+        bool armsOk = ac.layers.Length == 2 && ac.layers[1].name == FloodVillagerBuilder.ArmsLayerName && mask != null && ac.layers[1].avatarMask == mask && FloodVillagerBuilder.ArmsMaskOk(mask)
+            && Mathf.Approximately(ac.layers[1].defaultWeight, 1f) && ac.layers[1].blendingMode == AnimatorLayerBlendingMode.Override && ac.layers[1].stateMachine != null;
+        string armsDetail = ac.layers.Length + " katman";
+        if (armsOk)
+        {
+            var asm = ac.layers[1].stateMachine;
+            var sit = asm.states.Select(s => s.state).FirstOrDefault(s => s.name == FloodVillagerBuilder.ArmsStateSit);
+            var none = asm.states.Select(s => s.state).FirstOrDefault(s => s.name == FloodVillagerBuilder.ArmsStateNone);
+            var toSit = asm.anyStateTransitions.FirstOrDefault(x => x.destinationState == sit);
+            var toNone = asm.anyStateTransitions.FirstOrDefault(x => x.destinationState == none);
+            armsOk = asm.states.Length == 2 && sit != null && none != null && asm.defaultState == none && none.motion == null && sit.motion is AnimationClip sc && sc.name == FloodVillagerBuilder.FloorArmsClip && sc.isHumanMotion
+                && asm.anyStateTransitions.Length == 2 && toSit != null && toNone != null
+                && toSit.conditions.Length == 1 && toSit.conditions[0].mode == AnimatorConditionMode.Equals && Mathf.Approximately(toSit.conditions[0].threshold, FloodVillager.AnimFloorSit)
+                && toNone.conditions.Length == 1 && toNone.conditions[0].mode == AnimatorConditionMode.NotEqual && Mathf.Approximately(toNone.conditions[0].threshold, FloodVillager.AnimFloorSit)
+                && !toSit.hasExitTime && !toNone.hasExitTime && !toSit.canTransitionToSelf && !toNone.canTransitionToSelf;
+            armsDetail += "; " + FloodVillagerBuilder.ArmsLayerName + ": " + FloodVillagerBuilder.ArmsStateNone + " (boş, varsayılan), " + FloodVillagerBuilder.ArmsStateSit + "=" + (sit != null && sit.motion != null ? sit.motion.name : "(yok)") + ", maske " + mask.name + " (yalnız kollar ve parmaklar)";
+        }
+        Check("V3 (şef eki) kol katmanı: maskeli Override katman, Pose == 3'te " + FloodVillagerBuilder.FloorArmsClip + " kolları, öbür pozlarda boş durum", armsOk, armsDetail);
         Check("V3 bütün motion'lar isHumanMotion", humanOk, humanOk ? "4/4" : string.Join(", ", detail));
     }
 
@@ -327,7 +356,7 @@ public static class FloodVillagerVerify
 
     private static void EditV10()
     {
-        var owned = new List<string> { FloodVillagerBuilder.ControllerPath, FloodVillagerBuilder.WaveLoopPath };
+        var owned = new List<string> { FloodVillagerBuilder.ControllerPath, FloodVillagerBuilder.WaveLoopPath, FloodVillagerBuilder.ArmsMaskPath };
         owned.AddRange(FloodVillagerBuilder.Variants().Select(FloodVillagerBuilder.PrefabPath));
         var before = new Dictionary<string, string>();
         foreach (string p in owned) before[p] = File.Exists(p) ? FloodVillagerBuilder.Md5(p) : "(yok)";
@@ -570,7 +599,21 @@ public static class FloodVillagerVerify
             // a: animasyon uygulandı mı (yuva-yerel kalça yüksekliği, Animator durumu)
             Vector3 hipsSlot = p.slotT.InverseTransformPoint(p.bones[HipsIndex].position);
             if (hipsSlot.y < HipsLowY) p.hipsLow++;
-            if (p.animator.GetCurrentAnimatorStateInfo(0).IsName(p.state)) p.stateOk++;
+            bool armsState = p.animator.layerCount < 2 || p.animator.GetCurrentAnimatorStateInfo(1).IsName(p.bench ? FloodVillagerBuilder.ArmsStateNone : FloodVillagerBuilder.ArmsStateSit);
+            if (armsState) p.armsOk++;
+            if (p.animator.GetCurrentAnimatorStateInfo(0).IsName(p.state) && armsState) p.stateOk++;
+            // öz girişim (bilgi): önkol segmentleri (7→9, 8→10) ↔ kendi bacak segmentleri ve gövde kapsülü
+            for (int arm = 3; arm <= 4; arm++)
+            {
+                for (int leg = 5; leg <= 8; leg++)
+                {
+                    float sd = SegmentDistance(p.local[SegA[arm]], p.local[SegB[arm]], p.local[SegA[leg]], p.local[SegB[leg]]) - SegR[arm] - SegR[leg];
+                    if (sd < p.selfLeg) p.selfLeg = sd;
+                }
+                float td = SegmentDistance(p.local[SegA[arm]], p.local[SegB[arm]], p.local[SegA[0]], p.local[SegB[0]]) - SegR[arm] - SegR[0];
+                if (td < p.selfTorso) p.selfTorso = td;
+            }
+            foreach (int hand in new[] { 9, 10 }) foreach (int knee in new[] { 13, 14 }) p.handKnee = Mathf.Min(p.handKnee, Vector3.Distance(p.local[hand], p.local[knee]));
             // b: taşıyıcı yüzey
             Vector3 hl = p.local[HipsIndex];
             float surface = FloodVillagerBuilder.IsSitClip(p.clip) && p.bench ? FloodBoatSpec.SeatTopY : FloodBoatSpec.DeckYAt(hl.z);
@@ -728,6 +771,7 @@ public static class FloodVillagerVerify
             + " | c |x|−yarıGenişlik en çok " + F3(t.xOver) + " ≤ 0.05 (" + t.xWorst + "), z [" + F3(t.zMin) + ", " + F3(t.zMax) + "], y−zemin en az " + F3(t.yOverDeck) + " ≥ −0.01 (" + t.yWorst + ")" + (t.passC ? "" : " FAIL")
             + (t.people.Count >= 2 ? " | d kemik aralığı en az " + F3(t.minPivot) + " ≥ 0.10 (" + t.pivotWorst + "), kapsül açıklığı en az " + F3(t.minCapsule) + " ≥ −0.02 (" + t.capsuleWorst + ")" + (t.passD ? "" : " FAIL") : "")
             + " | e kök kayması kalça " + F4(t.hipsDrift) + " ≤ 0.05, ayak " + F4(t.footDrift) + " ≤ 0.06, NaN " + (t.nan ? "VAR" : "yok") + (t.passE ? "" : " FAIL");
+        detail += " | öz girişim (bilgi): " + string.Join("; ", t.people.Select(p => p.variant + "@" + p.slot + " önkol↔bacak kapsül " + F3(p.selfLeg) + ", önkol↔gövde kapsül " + F3(p.selfTorso) + ", el↔diz pivot " + F3(p.handKnee)));
         if (!t.pass && t.people.Count >= 2)
             detail += " | bilgi (ölçüt değil), kol kemikleri hariç: |x|−yarıGenişlik en çok " + F3(t.xOverBody) + ", kemik aralığı en az " + F3(t.minPivotBody) + ", kapsül açıklığı en az " + F3(t.minCapsuleBody);
         Check(prefix + " " + t.label, t.pass, detail);
@@ -745,12 +789,13 @@ public static class FloodVillagerVerify
 
     // ------------------------------------------------------------------ V5
 
+    private static string PoseLabel(bool bench, string clip) { return bench ? clip : clip + " + kollar " + FloodVillagerBuilder.FloorArmsClip + " (maskeli katman)"; }
     private static string TypeName(bool bench) { return bench ? "oturak (yuva 0,1)" : "zemin (yuva 2,3)"; }
     private static bool TypeEnabled(bool bench) { return bench ? FloodBoatSpec.SlotEnabled(0) || FloodBoatSpec.SlotEnabled(1) : FloodBoatSpec.SlotEnabled(2) || FloodBoatSpec.SlotEnabled(3); }
 
     private static Trial BeginPair(bool bench, string clip, Vector3 origin)
     {
-        var t = NewTrial("V5 " + TypeName(bench) + " × " + clip, origin, true, V5Seconds, false);
+        var t = NewTrial("V5 " + TypeName(bench) + " × " + PoseLabel(bench, clip), origin, true, V5Seconds, false);
         int s0 = bench ? 0 : 2;
         Seat(t, ranked[0].variant, s0, clip);
         Seat(t, ranked[1].variant, s0 + 1, clip);
@@ -1040,6 +1085,18 @@ public static class FloodVillagerVerify
         names.AppendLine("koylu_dizilim_a.png: 1-6, koylu_dizilim_b.png: 7-12 (yakın)");
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, "koylu_dizilim.txt"), names.ToString().Replace("\r\n", "\n"));
+        // Ek: el sallama pozu (iki köylü, Wave durumunda; FloodVillager kapatılıp Pose parametresi doğrudan yazılır)
+        Vector3 w = new Vector3(0f, 0f, 1500f);
+        var waveParent = Track(new GameObject("FloodVillagerVerify_ElSallama")).transform;
+        waveParent.position = w;
+        int wi = 0;
+        foreach (string wv in new[] { "Ciftci", "Teyze", "Ogrenci" })
+        {
+            var fv = Spawn(wv, waveParent, new Vector3(0.9f - 0.9f * wi++, 0f, 0f), 0, true);
+            fv.enabled = false;
+            fv.animator.SetInteger(FloodVillager.ParamPose, FloodVillager.AnimWave);
+        }
+        AddShot("koylu_el_sallama", 1280, 720, w + new Vector3(0.6f, 1.0f, 4.2f), w + new Vector3(0f, 0.8f, 0f), Vector3.up, 30f, 0f);
         AddShot("koylu_dizilim", 1920, 1080, c + new Vector3(0f, 0.85f, 12f), c + new Vector3(0f, 0.85f, 0f), Vector3.up, 0f, 3.15f);
         AddShot("koylu_dizilim_a", 1920, 1080, c + new Vector3(2.7f, 0.82f, 12f), c + new Vector3(2.7f, 0.82f, 0f), Vector3.up, 0f, 1.50f);
         AddShot("koylu_dizilim_b", 1920, 1080, c + new Vector3(-2.7f, 0.82f, 12f), c + new Vector3(-2.7f, 0.82f, 0f), Vector3.up, 0f, 1.50f);
