@@ -366,10 +366,47 @@ public static class FloodPassengersVerify
             float t0 = Time.time;
             while (f.passengers.Busy && Time.time - t0 < 4f) yield return null;
             Require(f.passengers.Count == 1, "F7 sıfırlama öncesi kişi oturmalı.");
+            Vector3 home0 = f.startPositions[f.people[0]];
+            bool seatedBefore = f.people[0].Pose == RescuePose.Seated;
             f.passengers.enabled = false;
             f.passengers.enabled = true;
             bool reset = f.passengers.Count == 0 && f.passengers.FreeSlots == 4 && !f.passengers.Busy &&
                 f.passengers.Aboard.Count == 0 && f.passengers.SlotOf(f.people[0]) == -1 && Mathf.Abs(f.host.Payload - 80f) <= 0.001f;
+            // N5-7: sıfırlamada kişi tutarlı duruma döner — oturan kişi alındığı yerde, özgün ebeveyninde, Waiting.
+            float homeErr0 = Vector3.Distance(f.people[0].Root.position, home0);
+            bool person0 = seatedBefore && f.people[0].Pose == RescuePose.Waiting && f.people[0].Root.parent == f.root.transform && homeErr0 <= 0.001f && f.passengers.PendingRestores == 0;
+            Check("F7 (N5-7) bileşen kapat/aç: oturan kişi Seated → Waiting, özgün ebeveyninde ve alındığı yerde (≤ 0.001 m)", person0,
+                "önce Seated " + seatedBefore + ", sonra " + f.people[0].Pose + ", ebeveyn " + (f.people[0].Root.parent != null ? f.people[0].Root.parent.name : "(yok)") + ", yerine uzaklık " + F(homeErr0));
+            // Uçuşun ortasında sıfırlama: kişi Transfer'de ve havada kalmaz.
+            Vector3 home1 = f.people[1].Root.position;
+            f.passengers.BeginBoard(new List<IFloodRescuable> { f.people[1] });
+            t0 = Time.time;
+            while (f.passengers.InFlight == 0 && Time.time - t0 < 2f) yield return null;
+            float tf = Time.time;
+            while (Time.time - tf < 0.4f) yield return null;
+            bool midFlight = f.passengers.InFlight == 1 && f.people[1].Pose == RescuePose.Transfer;
+            float airborne = Vector3.Distance(f.people[1].Root.position, home1);
+            f.passengers.enabled = false;
+            f.passengers.enabled = true;
+            float homeErr1 = Vector3.Distance(f.people[1].Root.position, home1);
+            bool person1 = midFlight && airborne > 0.05f && f.people[1].Pose == RescuePose.Waiting && homeErr1 <= 0.001f && !f.passengers.Busy && f.passengers.FreeSlots == 4 && Mathf.Abs(f.host.Payload - 80f) <= 0.001f;
+            Check("F7 (N5-7) uçuşun ortasında kapat/aç: kişi Transfer → Waiting, alındığı yerde (≤ 0.001 m), kuyruk boş, yük değişmedi", person1,
+                "uçuşta " + midFlight + " (yerinden " + F(airborne) + " m), sonra " + f.people[1].Pose + ", yerine uzaklık " + F(homeErr1) + ", Busy " + f.passengers.Busy + ", yük " + F(f.host.Payload));
+            // Sıfırlanan kişiler yeniden yüklenebilir (yönetici yalnız Waiting kişileri alır); sonra başka konağa Bind: yine yerine döner.
+            int again = f.passengers.BeginBoard(new List<IFloodRescuable> { f.people[0], f.people[1] });
+            t0 = Time.time;
+            while (f.passengers.Busy && Time.time - t0 < 6f) yield return null;
+            bool reboarded = again == 2 && f.passengers.Count == 2 && f.people[0].Pose == RescuePose.Seated && f.people[1].Pose == RescuePose.Seated;
+            var rebindGo = new GameObject("UcuncuKonak");
+            rebindGo.transform.SetParent(f.root.transform, false);
+            var rebindHost = rebindGo.AddComponent<FloodPassengersVerifyHost>();
+            rebindHost.BuildSlots();
+            f.passengers.Bind(rebindHost);
+            float e0 = Vector3.Distance(f.people[0].Root.position, home0), e1 = Vector3.Distance(f.people[1].Root.position, home1);
+            bool rebound = f.people[0].Pose == RescuePose.Waiting && f.people[1].Pose == RescuePose.Waiting && e0 <= 0.001f && e1 <= 0.001f && f.passengers.Count == 0 && Mathf.Abs(f.host.Payload - 80f) <= 0.001f;
+            Check("F7 (N5-7) sıfırlanan kişiler yeniden yüklenir; oturanlar varken başka konağa Bind → hepsi Waiting ve yerinde, eski konağın yükü geri alındı", reboarded && rebound,
+                "yeniden biniş " + again + " / oturan " + (reboarded ? 2 : f.passengers.Count) + ", Bind sonrası " + f.people[0].Pose + " / " + f.people[1].Pose + ", uzaklık " + F(e0) + " / " + F(e1) + ", eski konak yükü " + F(f.host.Payload));
+            f.passengers.Bind(f.host);
             var other = new GameObject("IkinciKonak");
             other.transform.SetParent(f.root.transform, false);
             var otherHost = other.AddComponent<FloodPassengersVerifyHost>();

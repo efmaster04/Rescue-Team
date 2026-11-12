@@ -286,6 +286,7 @@ public static class FloodBoatVerify
 
         Guard("B2", B2); Guard("B3", B3); Guard("B4", B4); Guard("B5", B5); Guard("B6", B6); Guard("B7", B7); Guard("B8", B8); Guard("B9", B9);
         Guard("B10", B10); Guard("B10b", B10b); Guard("B10c", B10c); Guard("B11", B11); Guard("B12", B12); Guard("B13", B13); Guard("B14", B14);
+        Guard("N5-1a", N5Ramp); Guard("N5-1b", N5Shoal); Guard("N5-5", N5Turn);
     }
 
     private static void Guard(string name, Action test)
@@ -430,6 +431,139 @@ public static class FloodBoatVerify
         Check("B7 throttle 1 steer +1, son 10 sn: yaw hızı 25..70 °/s, çap 10..30 m, |roll| ≤ 15°, yaw artar",
             rate >= 25f && rate <= 70f && dia >= 10f && dia <= 30f && maxRoll <= 15f && yawSum > 0f,
             "yaw hızı " + F1(rate) + " °/s, çap " + F1(dia) + " m (2v/ω; iz kutusu " + F1(maxX - minX) + " × " + F1(maxZ - minZ) + " m), hız " + F2(speed) + " m/s, en büyük |roll| " + F2(maxRoll) + "°, toplam yaw +" + F0(yawSum) + "°");
+    }
+
+    // ---- N5 (oynanış düzeltme paketi) ----
+
+    private static GameObject Box(string name, Vector3 center, Quaternion rot, Vector3 size)
+    {
+        var go = new GameObject(name);
+        SceneManager.MoveGameObjectToScene(go, physScene);
+        go.transform.SetPositionAndRotation(center, rot);
+        go.AddComponent<BoxCollider>().size = size;
+        return go;
+    }
+
+    /// Botu tam gazla engele sürer (grind sn), gazı keser (1 sn), sonra tam geri: geri gazdan itibaren botun "clear" metre geri
+    /// çıkması için geçen süre (sn; çıkamazsa NaN). İlerleme: oturduğu andaki konuma göre −z yönünde.
+    private static float BeachAndReverse(FloodBoat b, float grind, float clear, float limit, out float stuckZ, out float backed, out float minUp)
+    {
+        var rb = b.Body; float t = 0f; minUp = 1f;
+        b.SetDriven(); b.SetControls(1f, 0f);
+        for (int i = 0; i < Steps(grind); i++) { Advance(b, ref t); minUp = Mathf.Min(minUp, UpDot(rb)); }
+        b.SetControls(0f, 0f);
+        for (int i = 0; i < Steps(1f); i++) { Advance(b, ref t); minUp = Mathf.Min(minUp, UpDot(rb)); }
+        stuckZ = rb.position.z;
+        b.SetControls(-1f, 0f);
+        float freed = float.NaN; backed = 0f;
+        for (int i = 0; i < Steps(limit); i++)
+        {
+            Advance(b, ref t);
+            minUp = Mathf.Min(minUp, UpDot(rb));
+            backed = Mathf.Max(backed, stuckZ - rb.position.z);
+            if (float.IsNaN(freed) && backed >= clear) freed = (i + 1) * Dt;
+        }
+        return freed;
+    }
+
+    private static void N5Ramp()
+    {
+        // B11 rampası (15°), ama bot motorla karaya bindirilir; sonra yalnız geri gazla kurtulması beklenir.
+        float[] freed = new float[2], backed = new float[2], stuck = new float[2], ups = new float[2], grindSpeed = new float[2];
+        for (int variant = 0; variant < 2; variant++)
+        {
+            Quaternion rr = Quaternion.Euler(-15f, 0f, 0f);
+            Vector3 n = rr * Vector3.up, along = rr * Vector3.forward;
+            Vector3 contact = new Vector3(0f, -FloodBoatSpec.DesignWaterlineY, 2.30f + 6f);
+            Box("Rampa15", contact + along * 6f - n * 0.5f, rr, new Vector3(12f, 1f, 12f));
+            var b = Spawn(Still(), 80f, Vector3.zero, 0f);
+            if (variant == 1) { b.reverseKickFactor = b.reverseFactor; b.reverseHullFriction = 0.6f; }   // karşılaştırma: N5 öncesi davranış
+            freed[variant] = BeachAndReverse(b, 4f, 3f, 10f, out stuck[variant], out backed[variant], out ups[variant]);
+            grindSpeed[variant] = HSpeed(b.Body);
+            foreach (var go in physScene.GetRootGameObjects()) UnityEngine.Object.DestroyImmediate(go);
+        }
+        Check("N5-1a 15° rampaya tam gazla 4 sn bindirilen bot (pruva karada), yalnız geri gazla ≤ 10 sn'de 3 m geri çıkar; dot ≥ 0.7",
+            !float.IsNaN(freed[0]) && freed[0] <= 10f && ups[0] >= 0.7f,
+            "kurtulma " + F2(freed[0]) + " sn, 10 sn'de geri çıkış " + F2(backed[0]) + " m, oturduğu yer z " + F2(stuck[0]) + ", en küçük dot " + F3(ups[0]) +
+            " | karşılaştırma (eski ayar: geri itiş 0.18 sabit, sürtünme 0.6): " + (float.IsNaN(freed[1]) ? "10 sn'de kurtulamadı" : F2(freed[1]) + " sn") + ", geri çıkış " + F2(backed[1]) + " m");
+    }
+
+    private static void N5Shoal()
+    {
+        // Açık suda sığ kıyı: 4° eğimli tek tabla (z 6'da derinlik 0.60 m, z ≈ 12.4'te 0.155 m, z ≈ 14.6'da su yüzeyi). Yüklü bot
+        // (sürücü + 3 yolcu) tam gazla 4 sn sürülür ve sığlığa oturur; sonra yalnız geri gaz.
+        float[] freed = new float[2], backed = new float[2], stuck = new float[2], ups = new float[2], depthMid = new float[2], prop = new float[2];
+        const float slope = 4f;
+        for (int variant = 0; variant < 2; variant++)
+        {
+            Quaternion rr = Quaternion.Euler(-slope, 0f, 0f);
+            Vector3 n = rr * Vector3.up, along = rr * Vector3.forward;
+            Vector3 start = new Vector3(0f, -0.60f, 6f);
+            Box("SigKiyi", start + along * 20f - n * 0.5f, rr, new Vector3(14f, 1f, 40f));
+            var b = Spawn(Still(), 80f + 210f, Vector3.zero, 0f);
+            if (variant == 1) { b.reverseKickFactor = b.reverseFactor; b.reverseHullFriction = 0.6f; }   // karşılaştırma: N5 öncesi davranış
+            var rb = b.Body; float t = 0f;
+            b.SetDriven(); b.SetControls(1f, 0f);
+            for (int i = 0; i < Steps(4f); i++) Advance(b, ref t);
+            b.SetControls(0f, 0f);
+            for (int i = 0; i < Steps(1f); i++) Advance(b, ref t);
+            depthMid[variant] = 0.60f - (rb.position.z - 6f) * Mathf.Tan(slope * Mathf.Deg2Rad);
+            prop[variant] = b.PropSubmersion;
+            foreach (var go in physScene.GetRootGameObjects()) if (go != b.gameObject && go.name != "SigKiyi") UnityEngine.Object.DestroyImmediate(go);
+            freed[variant] = BeachAndReverse(b, 0f, 3f, 10f, out stuck[variant], out backed[variant], out ups[variant]);
+            foreach (var go in physScene.GetRootGameObjects()) UnityEngine.Object.DestroyImmediate(go);
+        }
+        Check("N5-1b 4° eğimli sığ kıyıya tam gazla 4 sn sürülüp oturan bot (sürücü + 3 yolcu; gövde ortası altında derinlik ≤ 0.40 m), yalnız geri gazla ≤ 10 sn'de 3 m geri çıkar; dot ≥ 0.7",
+            !float.IsNaN(freed[0]) && freed[0] <= 10f && ups[0] >= 0.7f && depthMid[0] <= 0.40f,
+            "kurtulma " + F2(freed[0]) + " sn, 10 sn'de geri çıkış " + F2(backed[0]) + " m, oturduğu yer z " + F2(stuck[0]) + " (gövde ortası altında derinlik " + F2(depthMid[0]) + " m, pervane dalışı " + F2(prop[0]) +
+            " m), en küçük dot " + F3(ups[0]) + " | karşılaştırma (eski ayar: geri itiş 0.18 sabit, sürtünme 0.6): " + (float.IsNaN(freed[1]) ? "10 sn'de kurtulamadı" : F2(freed[1]) + " sn") + ", geri çıkış " + F2(backed[1]) +
+            " m, oturduğu yer z " + F2(stuck[1]));
+    }
+
+    private static void TurnMeasure(FloodBoat b, float throttle, float steer, float seconds, float tail, out float rate, out float dia, out float speed, out float maxRoll, out float minUp)
+    {
+        b.SetDriven(); b.SetControls(throttle, steer);
+        var rb = b.Body; float t = 0f, rateSum = 0f, speedSum = 0f; int n = 0; maxRoll = 0f; minUp = 1f;
+        for (int i = 0; i < Steps(seconds); i++)
+        {
+            Advance(b, ref t);
+            maxRoll = Mathf.Max(maxRoll, Mathf.Abs(Roll(rb))); minUp = Mathf.Min(minUp, UpDot(rb));
+            if (i >= Steps(seconds - tail)) { rateSum += rb.angularVelocity.y * Mathf.Rad2Deg; speedSum += HSpeed(rb); n++; }
+        }
+        rate = rateSum / n; speed = speedSum / n;
+        dia = 2f * speed / Mathf.Max(1e-4f, Mathf.Abs(rate) * Mathf.Deg2Rad);
+    }
+
+    private static void N5Turn()
+    {
+        var b = Spawn(Still(), 80f, Vector3.zero, 0f);
+        TurnMeasure(b, 0f, 1f, 8f, 4f, out float idleRate, out _, out float idleSpeed, out float idleRoll, out _);
+        Vector3 idleDrift = b.Body.position; float idleParam = b.idleYawAssist, powerParam = b.powerYawAssist;
+        foreach (var go in physScene.GetRootGameObjects()) UnityEngine.Object.DestroyImmediate(go);
+        Check("N5-5 dururken (gaz 0) tam dümen, son 4 sn: yerinde dönüş hızı ≥ 20 °/s, |roll| ≤ 5°, kayma ≤ 2 m",
+            idleRate >= 20f && idleRoll <= 5f && HDist(idleDrift, Vector3.zero) <= 2f,
+            "yaw hızı " + F1(idleRate) + " °/s (idleYawAssist " + F0(idleParam) + "), hız " + F2(idleSpeed) + " m/s, |roll| " + F2(idleRoll) + "°, kayma " + F2(HDist(idleDrift, Vector3.zero)) + " m");
+
+        b = Spawn(Still(), 80f, Vector3.zero, 0f);
+        TurnMeasure(b, 1f, 1f, 20f, 10f, out float rate, out float dia, out float speed, out float maxRoll, out float minUp);
+        foreach (var go in physScene.GetRootGameObjects()) UnityEngine.Object.DestroyImmediate(go);
+        Check("N5-5 tam gaz + tam dümen (klavyede W+D), son 10 sn: dönüş çapı ≤ 10.5 m (hedef ~10; B7 alt sınırı 10), |roll| ≤ 15°, dot ≥ 0.9",
+            dia <= 10.5f && maxRoll <= 15f && minUp >= 0.9f,
+            "çap " + F1(dia) + " m, yaw hızı " + F1(rate) + " °/s, hız " + F2(speed) + " m/s, |roll| " + F2(maxRoll) + "°, en küçük dot " + F3(minUp) + " (powerYawAssist " + F0(powerParam) + ")");
+
+        // Yüklü bot (sürücü + 4 yolcu = 360 kg), akıntı ve dalgada sert dümen: devrilmemeli.
+        b = Spawn(new FlatFloodWater(0f, new Vector2(0.8f, -1.0f), 0.07f), 360f, Vector3.zero, 0f);
+        b.SetDriven();
+        var rb = b.Body; float t = 0f, worstRoll = 0f, worstUp = 1f; bool nan = false;
+        for (int i = 0; i < Steps(30f); i++)
+        {
+            b.SetControls(1f, ((i / Steps(2.5f)) & 1) == 0 ? 1f : -1f);   // 2.5 sn'de bir tam sağ / tam sol
+            Advance(b, ref t);
+            worstRoll = Mathf.Max(worstRoll, Mathf.Abs(Roll(rb))); worstUp = Mathf.Min(worstUp, UpDot(rb));
+            if (float.IsNaN(rb.position.x) || float.IsNaN(rb.position.y)) nan = true;
+        }
+        Check("N5-5 yüklü bot (Payload 360), akıntı (0.8,−1.0), dalga 0.07, 30 sn tam gaz + 2.5 sn'de bir tam sağ/sol dümen: |roll| ≤ 25°, dot ≥ 0.80, NaN yok",
+            worstRoll <= 25f && worstUp >= 0.8f && !nan, "en büyük |roll| " + F2(worstRoll) + "°, en küçük dot " + F3(worstUp) + ", NaN " + nan);
     }
 
     private static void B8()

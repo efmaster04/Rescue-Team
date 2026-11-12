@@ -11,7 +11,14 @@ namespace RescueFlood
     public sealed class FloodBoat : MonoBehaviour, IFloodBoat
     {
         // ---- ayar ----
-        public float hullMass = 400f, thrustForward = 2600f, reverseFactor = 0.18f, motorSteerDeg = 30f, idleYawAssist = 300f;
+        public float hullMass = 400f, thrustForward = 2600f, reverseFactor = 0.18f, motorSteerDeg = 30f, idleYawAssist = 1150f;
+        [Tooltip("Geri viteste DURURKEN / ileri giderken (fren) itiş çarpanı; geri hız reverseKickFadeSpeed'e çıkarken reverseFactor'a iner (azami geri hız değişmez).")]
+        public float reverseKickFactor = 0.5f;
+        public float reverseKickFadeSpeed = 2.5f;
+        [Tooltip("İleri gazda dümene eklenen dönme momenti (N·m, gazla orantılı). Rölantide idleYawAssist geçerlidir.")]
+        public float powerYawAssist = 1420f;
+        [Tooltip("Geri viteste gövdenin zemine sürtünmesi (karaya/sığlığa oturan bot geri çıkabilsin). Öbür durumlarda fizik varsayılanı.")]
+        public float reverseHullFriction = 0.05f;
         public float dragLongLin = 60f, dragLongQuad = 32f, dragLatLin = 600f, dragLatQuad = 500f;
         public float yawDamping = 2000f, heaveDampingRatio = 0.5f, maxSubmersion = 0.85f;
         public float mooringStiffness = 600f, mooringDamping = 500f, mooringYawStiffness = 800f, mooringYawDamping = 400f, mooringMaxForce = 1500f;
@@ -43,6 +50,9 @@ namespace RescueFlood
         int drivenEnters;
         float submergedFraction, propSubmersion, lastTime;
         Vector3 lastThrustForce;
+        Collider[] hullColliders;
+        PhysicsMaterial slickMaterial;         // yalnız çalışma zamanı (kaydedilmez); geri viteste gövdeye takılır
+        bool slickOn;
 
         bool basesCaptured;
         readonly List<Transform> motorNodes = new List<Transform>();
@@ -142,6 +152,32 @@ namespace RescueFlood
 
         void Awake() { EnsureInitialized(); if (water == null) water = new ValleyFloodWater(); }
         void OnEnable() { EnsureInitialized(); if (water == null) water = new ValleyFloodWater(); }
+        void OnDisable() { SetSlick(false); }
+
+        void OnDestroy()
+        {
+            SetSlick(false);
+            if (slickMaterial == null) return;
+            if (Application.isPlaying) Destroy(slickMaterial); else DestroyImmediate(slickMaterial);
+            slickMaterial = null;
+        }
+
+        /// Geri viteste gövde collider'larına düşük sürtünmeli malzeme takar, bırakınca özgün (boş) malzemeye döner.
+        /// Malzeme serileşmez (sahneye yazılmaz); yalnız Step içinden, Driven modda açılır.
+        void SetSlick(bool on)
+        {
+            if (on == slickOn) return;
+            if (hullColliders == null) hullColliders = GetComponents<Collider>();
+            if (on && slickMaterial == null)
+                slickMaterial = new PhysicsMaterial("FloodBoat_GeriKayma")
+                {
+                    hideFlags = HideFlags.HideAndDontSave, bounciness = 0f,
+                    frictionCombine = PhysicsMaterialCombine.Minimum, bounceCombine = PhysicsMaterialCombine.Minimum,
+                };
+            if (on) { slickMaterial.dynamicFriction = reverseHullFriction; slickMaterial.staticFriction = reverseHullFriction; }
+            foreach (var c in hullColliders) if (c != null) c.sharedMaterial = on ? slickMaterial : null;
+            slickOn = on;
+        }
 
         void FixedUpdate()
         {
@@ -253,12 +289,14 @@ namespace RescueFlood
 
             // 2) sürükleme: suya (akıntıya) göre hız, boyuna/yanal ayrık
             Vector3 com = rb.worldCenterOfMass;
+            float vL = 0f;                         // suya göre boyuna hız (+ ileri)
             if (dynamic)
             {
                 Vector2 flow = water.Flow(com.x, com.z);
                 Vector3 v = rb.linearVelocity;
                 Vector3 vrel = new Vector3(v.x - flow.x, 0f, v.z - flow.y);
-                float vL = Vector3.Dot(vrel, fwdH), vT = Vector3.Dot(vrel, rightH);
+                vL = Vector3.Dot(vrel, fwdH);
+                float vT = Vector3.Dot(vrel, rightH);
                 float f = Mathf.Sqrt(mass / FloodBoatSpec.NominalMass) * submergedFraction;
                 rb.AddForceAtPosition(fwdH * (-f * (dragLongLin * vL + dragLongQuad * vL * Mathf.Abs(vL))), com, ForceMode.Force);
                 rb.AddForceAtPosition(rightH * (-f * (dragLatLin * vT + dragLatQuad * vT * Mathf.Abs(vT))), pos + rot * lateralDragPointLocal, ForceMode.Force);
@@ -273,17 +311,21 @@ namespace RescueFlood
             if (mode == BoatMode.Driven)
             {
                 float bite = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(propSubmersion / PropFullDepth));
-                float T = thrustForward * throttle * (throttle < 0f ? reverseFactor : 1f) * bite;
+                // Geri vites: dururken ve frenlerken güçlü (reverseKickFactor); geri hız arttıkça reverseFactor'a iner (azami geri hız aynı kalır).
+                float rev = Mathf.Lerp(reverseFactor, Mathf.Max(reverseFactor, reverseKickFactor), Mathf.Clamp01(1f + vL / Mathf.Max(0.1f, reverseKickFadeSpeed)));
+                float T = thrustForward * throttle * (throttle < 0f ? rev : 1f) * bite;
                 Vector3 dir = Quaternion.AngleAxis(-steer * motorSteerDeg, up) * fwd;
                 lastThrustForce = dir * T;
                 if (dynamic)
                 {
                     if (T != 0f) rb.AddForceAtPosition(lastThrustForce, propW, ForceMode.Force);
-                    float idle = steer * idleYawAssist * (1f - Mathf.Abs(throttle)) * bite;
+                    // Dümen desteği: rölantide idleYawAssist (yerinde dönüş), ileri gazda powerYawAssist (dar dönüş); geri viteste yok.
+                    float idle = steer * (idleYawAssist * (1f - Mathf.Abs(throttle)) + powerYawAssist * Mathf.Max(0f, throttle)) * bite;
                     if (idle != 0f) rb.AddTorque(up * idle, ForceMode.Force);
                 }
             }
             else { throttle = 0f; steer = 0f; }
+            SetSlick(dynamic && mode == BoatMode.Driven && throttle < -0.05f);
 
             // 4) demir (yalnız Moored): kuvveti sınırlı yay + sönüm, başlık yayı; sıkı tutmada hedef tutma noktasıdır
             if (mode == BoatMode.Moored && dynamic)

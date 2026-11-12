@@ -42,6 +42,15 @@ namespace RescueFlood
         private IFloodPassengerHost host;
         private float nextStart;
 
+        // Kişinin bota alınmadan önceki yeri: sıfırlamada (bileşen kapanıp açılınca / başka konağa bağlanınca) yarım kalanlar buraya döner.
+        private sealed class Home { public Transform parent; public bool hadParent; public Vector3 position; public Quaternion rotation; }
+        private readonly Dictionary<IFloodRescuable, Home> homes = new Dictionary<IFloodRescuable, Home>(new PersonIdentity());
+        private readonly List<IFloodRescuable> restoreQueue = new List<IFloodRescuable>();
+        private bool disabledWithObject;
+
+        /// Sıfırlamadan sonra yerine döndürülmeyi bekleyen kişi (GameObject kapanıp açıldıysa ilk LateUpdate'te işlenir).
+        public int PendingRestores { get { return restoreQueue.Count; } }
+
         public int Count { get { return aboard.Count; } }
         public int InFlight
         {
@@ -74,9 +83,13 @@ namespace RescueFlood
 
         private void OnEnable()
         {
-            ResetState();
+            // GameObject kapanıp açıldıysa kişiler konağın çocuğu olabilir: ebeveyn değişimi etkinleşme sırasında yapılamaz, ilk LateUpdate'e kalır.
+            ResetState(disabledWithObject);
+            disabledWithObject = false;
             Bind(HostAlive ? host : GetComponent<IFloodPassengerHost>());
         }
+
+        private void OnDisable() { disabledWithObject = !gameObject.activeInHierarchy; }
 
         public void Bind(IFloodPassengerHost value)
         {
@@ -88,17 +101,41 @@ namespace RescueFlood
             EnsureSlots();
         }
 
-        private void ResetState()
+        // Kayıtları siler ve yarım kalan kişileri TUTARLI duruma döndürür: botta oturanlar ve uçuştakiler (biniş ya da iniş) alındıkları
+        // yere, Waiting pozuna geri konur (yönetici yalnız Waiting kişileri yükler; aksi halde grup tamamlanamazdı). İndirilmiş (Delivered)
+        // kişilere dokunulmaz. defer: ebeveyn değişimi şimdi yapılamıyorsa (GameObject etkinleşiyor) ilk LateUpdate'e bırakılır.
+        private void ResetState(bool defer = false)
         {
             // Sürücünün ya da başka bir sistemin yüküne dokunmadan yalnız kendi eklediğimiz yükü çıkar.
             foreach (var p in aboard)
             {
                 if (HostAlive && aboardMass.TryGetValue(p, out float mass)) host.Payload -= mass;
-                if (Valid(p)) p.Root.SetParent(null, true);
+                if (Valid(p) && !restoreQueue.Contains(p)) restoreQueue.Add(p);
             }
+            foreach (var t in transfers)
+                if (t.flying && Valid(t.person) && !restoreQueue.Contains(t.person)) restoreQueue.Add(t.person);
             aboard.Clear(); aboardSlot.Clear(); aboardMass.Clear(); transfers.Clear();
             slotOwner = new IFloodRescuable[0];
             nextStart = 0f;
+            if (!defer) FlushRestores();
+        }
+
+        private void FlushRestores()
+        {
+            if (restoreQueue.Count == 0) return;
+            foreach (var p in restoreQueue)
+            {
+                if (!Valid(p)) continue;
+                if (homes.TryGetValue(p, out Home h))
+                {
+                    p.Root.SetParent(h.hadParent && h.parent != null ? h.parent : null, true);
+                    p.Root.SetPositionAndRotation(h.position, h.rotation);
+                }
+                else p.Root.SetParent(null, true);
+                p.SetRescuePose(RescuePose.Waiting, -1);
+            }
+            restoreQueue.Clear();
+            homes.Clear();
         }
 
         private void EnsureSlots()
@@ -204,6 +241,7 @@ namespace RescueFlood
 
         private void LateUpdate()
         {
+            FlushRestores();
             EnsureSlots();
             // Yok edilen kökler hem kuyruğu hem yükü serbest bırakır.
             for (int i = aboard.Count - 1; i >= 0; i--)
@@ -261,6 +299,7 @@ namespace RescueFlood
             t.person.SetRescuePose(RescuePose.Transfer, -1);
             if (!Valid(t.person)) return false;
             var root = t.person.Root;
+            if (t.board) homes[t.person] = new Home { parent = root.parent, hadParent = root.parent != null, position = root.position, rotation = root.rotation };
             root.SetParent(null, true);
             t.start = root.position; t.startRot = root.rotation;
             Vector3 delta = t.lastTarget - t.start; delta.y = 0f;
@@ -296,6 +335,7 @@ namespace RescueFlood
             p.Root.SetParent(deliveredParent, true);
             p.Root.SetPositionAndRotation(t.lastTarget, t.lastRot);
             p.SetRescuePose(RescuePose.Delivered, -1);
+            homes.Remove(p);
             RemoveAboard(p);
             Unloaded?.Invoke(p);
         }

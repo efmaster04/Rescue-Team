@@ -19,6 +19,10 @@ namespace RescueFlood
         public float driveCameraDistance = 7f, driveCameraPivotHeight = 1.6f;
         [Tooltip("HasInput eşiği: |gaz| ya da |dümen| bundan büyükse sürücü girdi veriyor sayılır.")]
         public float inputEps = 0.05f;
+        [Tooltip("İniş zemininde izin verilen en çok su derinliği (m). Görevin derin su eşiğinin (0.75) altında olmalı.")]
+        public float exitWadeDepth = 0.45f;
+        [Tooltip("Yedek iniş noktası gövde kutusuna en az bu kadar uzak olmalı (m; oyuncu kapsülü gövdenin içine konmaz).")]
+        public float exitHullClearance = 0.4f;
 
         public const string NoticeBoarded = "Bota bindin: W/S gaz-geri, A/D dümen, V görünüm. Kıyıda dururken E ile in.";
         public const string NoticeMoving = "Bot durmadan inilmez";
@@ -44,12 +48,18 @@ namespace RescueFlood
         private float savedDistance, savedPivot;
         private Transform savedIgnoreRoot;
         private bool cameraSaved;
-        private bool testInput;
+        private bool testInput, releasePending, quitting;
         private float testThrottle, testSteer;
-        private InputAction moveAction, lookAction, viewAction;
+        private InputAction moveAction, steerAction, lookAction, viewAction;   // moveAction = gaz ekseni (W/S), steerAction = dümen ekseni (A/D)
+        private readonly List<Vector3> exitCandidates = new List<Vector3>(48);
+        private readonly List<float> exitBias = new List<float>(48);
 
         private void OnEnable()
         {
+            // Bot GameObject'i oyuncu koltuktayken kapatılıp açıldı: ebeveyn değişimi etkinleşme sırasında yapılamaz, zorunlu iniş ilk
+            // Update'e kalır (durum o zamana dek korunur). Aksi halde oyuncu koltuğa bağlı ve bileşenleri kapalı kalırdı.
+            if (releasePending && PlayerAboard && StillSeated()) return;
+            releasePending = false;
             PlayerAboard = false;
             Boardings = 0;
             Exits = 0;
@@ -66,32 +76,53 @@ namespace RescueFlood
             if (boat == null) boat = GetComponent<FloodBoat>();
         }
 
-        private void OnDisable() { DisableInput(); }
+        // Oyuncu koltuktayken kapanma: yalnız bileşen kapandıysa oyuncu hemen (iniş koşulları aranmadan) indirilir; GameObject kapanıyorsa
+        // ebeveyn değiştirilemez, zorunlu iniş yeniden açılıştaki ilk Update'e bırakılır.
+        private void OnDisable()
+        {
+            DisableInput();
+            if (!PlayerAboard || quitting || !gameObject.scene.isLoaded || !StillSeated()) return;   // sahne / oyun kapanıyorsa dokunma
+#if UNITY_EDITOR
+            if (!UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) return;                // Play modundan çıkılıyor
+#endif
+            if (gameObject.activeInHierarchy && boat != null && boat.gameObject.activeInHierarchy) ForceExit();
+            else releasePending = true;
+        }
+
+        private void OnApplicationQuit() { quitting = true; }
+
+        private bool StillSeated()
+        {
+            if (boat == null || player == null) return false;
+            return player.transform.parent == (boat.DriverSeat != null ? boat.DriverSeat : boat.transform);
+        }
 
         private void OnDestroy()
         {
-            if (moveAction != null) { moveAction.Dispose(); lookAction.Dispose(); viewAction.Dispose(); }
-            moveAction = lookAction = viewAction = null;
+            if (moveAction != null) { moveAction.Dispose(); steerAction.Dispose(); lookAction.Dispose(); viewAction.Dispose(); }
+            moveAction = steerAction = lookAction = viewAction = null;
         }
 
         // ---- girdi (koltuğun kendi eylemleri; yalnız bottayken açık) ----
+        // Gaz ve dümen AYRI eksenlerdir (iki 1DAxis): tek 2DVector bileşiği W+A/D birlikteyken (0.71, 0.71)'e normalleşip
+        // hem gazı hem dümeni kısıyordu.
         private void EnsureInput()
         {
             if (moveAction != null) return;
-            moveAction = new InputAction("BoatMove", InputActionType.Value);
-            moveAction.AddCompositeBinding("2DVector")
-                .With("Up", "<Keyboard>/w").With("Down", "<Keyboard>/s")
-                .With("Left", "<Keyboard>/a").With("Right", "<Keyboard>/d");
+            moveAction = new InputAction("BoatThrottle", InputActionType.Value);
+            moveAction.AddCompositeBinding("1DAxis").With("Negative", "<Keyboard>/s").With("Positive", "<Keyboard>/w");
+            steerAction = new InputAction("BoatSteer", InputActionType.Value);
+            steerAction.AddCompositeBinding("1DAxis").With("Negative", "<Keyboard>/a").With("Positive", "<Keyboard>/d");
             lookAction = new InputAction("BoatLook", InputActionType.Value, "<Mouse>/delta");
             viewAction = new InputAction("BoatView", InputActionType.Button, "<Keyboard>/v");
         }
 
-        private void EnableInput() { EnsureInput(); moveAction.Enable(); lookAction.Enable(); viewAction.Enable(); }
+        private void EnableInput() { EnsureInput(); moveAction.Enable(); steerAction.Enable(); lookAction.Enable(); viewAction.Enable(); }
 
         private void DisableInput()
         {
             if (moveAction == null) return;
-            moveAction.Disable(); lookAction.Disable(); viewAction.Disable();
+            moveAction.Disable(); steerAction.Disable(); lookAction.Disable(); viewAction.Disable();
         }
 
         /// Test kancası: açıkken klavye/fare yerine verilen gaz ve dümen kullanılır (kamera girdisi okunmaz).
@@ -211,13 +242,19 @@ namespace RescueFlood
             if (testInput) { throttle = testThrottle; steer = testSteer; }
             else if (moveAction != null && moveAction.enabled)
             {
-                Vector2 m = moveAction.ReadValue<Vector2>();
-                throttle = m.y; steer = m.x;
+                throttle = Mathf.Clamp(moveAction.ReadValue<float>(), -1f, 1f);
+                steer = Mathf.Clamp(steerAction.ReadValue<float>(), -1f, 1f);
             }
         }
 
         private void Update()
         {
+            if (releasePending)
+            {
+                releasePending = false;
+                ForceExit();
+                return;
+            }
             if (!PlayerAboard || boat == null) return;
             ReadDrive(out float throttle, out float steer);
             Vector2 look = Vector2.zero;
@@ -256,7 +293,7 @@ namespace RescueFlood
             GroundedExitPoint(out point);
             if (!PlayerAboard || boat == null) return false;
             if (Time.time - lockedAt < lockoutSeconds) return false;
-            return ExitState(point) == ExitBlock.None;
+            return FindExit(out point, out _) == ExitBlock.None;
         }
 
         /// İniş hedefi: biniş noktasının yatay konumu, y'si aşağı doğru Raycast ile statik zemine oturtulur (tetikleyiciler, Rigidbody'li
@@ -292,18 +329,137 @@ namespace RescueFlood
             }
         }
 
-        private ExitBlock ExitState(Vector3 p)
+        /// Bot demir noktasına exitNearMooring içinde mi (iniş sonrası demire bağlanır; değilse olduğu yerde tutulur).
+        public bool NearMooring
         {
-            if (ExitSpeed > exitMaxSpeed) return ExitBlock.Moving;
-            Vector3 d = boat.transform.position - boat.MooringPoint; d.y = 0f;
-            if (d.magnitude > exitNearMooring) return ExitBlock.Far;
+            get
+            {
+                if (boat == null) return false;
+                Vector3 d = boat.transform.position - boat.MooringPoint; d.y = 0f;
+                return d.magnitude <= exitNearMooring;
+            }
+        }
+
+        /// Gövde ayak izinin (9 nokta) altındaki en küçük analitik su derinliği ≤ exitWadeDepth: bot sığlığa / karaya değiyor.
+        public bool HullInShallows
+        {
+            get
+            {
+                if (boat == null || boat.Water == null) return false;
+                Bounds b = boat.HullLocalBounds;
+                Transform root = boat.transform;
+                for (int ix = -1; ix <= 1; ix++)
+                    for (int iz = -1; iz <= 1; iz++)
+                    {
+                        Vector3 w = root.TransformPoint(new Vector3(b.center.x + ix * b.extents.x, 0f, b.center.z + iz * b.extents.z));
+                        if (boat.Water.Depth(w.x, w.z) <= exitWadeDepth) return true;
+                    }
+                return false;
+            }
+        }
+
+        // İniş kapsülü boş mu: oyuncunun, botun kendi collider'larının ve botun altındakilerin (yolcular) dışında bir şeye değmiyor.
+        private bool CapsuleFree(Vector3 p)
+        {
             int n = Physics.OverlapCapsuleNonAlloc(p + Vector3.up * 0.35f, p + Vector3.up * 1.4f, 0.3f, overlap, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < n; i++)
             {
                 var c = overlap[i];
-                if (c == null || c.transform.IsChildOf(player.transform)) continue;
-                return ExitBlock.Occupied;
+                if (c == null || c.transform.IsChildOf(player.transform) || c.transform.IsChildOf(boat.transform)) continue;
+                return false;
             }
+            return true;
+        }
+
+        // Yedek iniş noktası: kıyı zemini (analitik derinlik ≤ exitWadeDepth, altında analitik zemine ± 0.5 m statik collider, eğim uygun),
+        // gövde kutusuna exitHullClearance'tan yakın değil, kapsül boş. Çatı / balkon gibi zeminden yüksek yüzeyler sayılmaz.
+        private bool Standable(Vector3 candidate, out Vector3 ground)
+        {
+            ground = candidate;
+            IFloodWater w = boat.Water;
+            if (w == null) return false;
+            float depth = w.Depth(candidate.x, candidate.z);
+            if (depth > exitWadeDepth) return false;
+            if (HullDistance(candidate, out _) < exitHullClearance) return false;
+            float groundY = w.SurfaceY(candidate.x, candidate.z, Time.timeSinceLevelLoad) - depth;
+            int n = Physics.RaycastNonAlloc(new Vector3(candidate.x, groundY + 2f, candidate.z), Vector3.down, groundHits, 3f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.PositiveInfinity; Vector3 normal = Vector3.up;
+            for (int i = 0; i < n; i++)
+            {
+                var c = groundHits[i].collider;
+                if (c == null || c.attachedRigidbody != null || c.transform.IsChildOf(player.transform)) continue;
+                if (groundHits[i].distance < best) { best = groundHits[i].distance; ground.y = groundHits[i].point.y; normal = groundHits[i].normal; }
+            }
+            if (float.IsInfinity(best) || Mathf.Abs(ground.y - groundY) > 0.5f || normal.y < 0.6f) return false;
+            return CapsuleFree(ground);
+        }
+
+        // Adaylar: (demir yakınında) biniş noktasının çevresi — kıyı içi ve kıyı boyunca; sonra gövdenin iskele / sancak / pruva / kıç
+        // çevresinde üç halka (0.8, 1.6, 2.6 m). bias küçük olan önce (biniş noktası çevresi önceliklidir).
+        private void BuildExitCandidates(bool near, Vector3 spot)
+        {
+            exitCandidates.Clear(); exitBias.Clear();
+            Transform root = boat.transform;
+            if (near)
+            {
+                Vector3 inland = spot - root.position; inland.y = 0f;
+                inland = inland.sqrMagnitude > 1e-4f ? inland.normalized : -root.right;
+                Vector3 along = new Vector3(inland.z, 0f, -inland.x);
+                for (int a = 0; a <= 2; a++)
+                    for (int s = -2; s <= 2; s++)
+                    {
+                        if (a == 0 && s == 0) continue;
+                        exitCandidates.Add(spot + inland * (1.0f * a) + along * (1.1f * s));
+                        exitBias.Add(-100f + a + Mathf.Abs(s));
+                    }
+            }
+            Bounds b = boat.HullLocalBounds;
+            Vector3 seatLocal = boat.DriverSeat != null ? root.InverseTransformPoint(boat.DriverSeat.position) : Vector3.zero;
+            for (int ring = 0; ring < 3; ring++)
+            {
+                float r = ring == 0 ? 0.8f : ring == 1 ? 1.6f : 2.6f;
+                float hx = b.extents.x + r, hz = b.extents.z + r;
+                for (int k = -2; k <= 2; k++)
+                {
+                    float z = b.center.z + hz * k * 0.5f, x = b.center.x + hx * k * 0.5f;
+                    AddHullCandidate(root, new Vector3(-hx, 0f, z), seatLocal);
+                    AddHullCandidate(root, new Vector3(hx, 0f, z), seatLocal);
+                    if (k > -2 && k < 2)
+                    {
+                        AddHullCandidate(root, new Vector3(x, 0f, hz), seatLocal);
+                        AddHullCandidate(root, new Vector3(x, 0f, -hz), seatLocal);
+                    }
+                }
+            }
+        }
+
+        private void AddHullCandidate(Transform root, Vector3 local, Vector3 seatLocal)
+        {
+            exitCandidates.Add(root.TransformPoint(local));
+            float dx = local.x - seatLocal.x, dz = local.z - seatLocal.z;
+            exitBias.Add(Mathf.Sqrt(dx * dx + dz * dz));
+        }
+
+        /// İniş kararı ve noktası. Sıra: (1) bot neredeyse durmuş olmalı; (2) demir yakınında ve biniş noktası boşsa orası;
+        /// (3) değilse yedek kıyı noktası — demir yakınında her zaman aranır, demirden uzakta yalnız gövde sığlığa / karaya değiyorsa
+        /// (derin suda, akıntıda iniş yok). Bot kendi gövdesiyle biniş noktasını kapatsa da, karaya otursa da oyuncu kilitlenmez.
+        private ExitBlock FindExit(out Vector3 point, out bool grounded)
+        {
+            grounded = GroundedExitPoint(out point);
+            if (ExitSpeed > exitMaxSpeed) return ExitBlock.Moving;
+            bool near = NearMooring;
+            if (near && HullDistance(point, out _) >= 0.35f && CapsuleFree(point)) return ExitBlock.None;
+            if (!near && !HullInShallows) return ExitBlock.Far;
+            BuildExitCandidates(near, point);
+            float bestScore = float.PositiveInfinity; Vector3 best = point;
+            for (int i = 0; i < exitCandidates.Count; i++)
+            {
+                if (exitBias[i] >= bestScore) continue;
+                if (!Standable(exitCandidates[i], out Vector3 g)) continue;
+                bestScore = exitBias[i]; best = g;
+            }
+            if (float.IsInfinity(bestScore)) return near ? ExitBlock.Occupied : ExitBlock.Far;
+            point = best; grounded = true;
             return ExitBlock.None;
         }
 
@@ -313,15 +469,22 @@ namespace RescueFlood
             if (!PlayerAboard || boat == null || player == null) return false;
             if (Time.time - lockedAt < lockoutSeconds) return false;
             if (boardingSpot == null) { GameNotice.Show(NoticeNoExit); return false; }
-            bool grounded = GroundedExitPoint(out Vector3 point);
-            ExitBlock block = ExitState(point);
+            ExitBlock block = FindExit(out Vector3 point, out bool grounded);
+            bool nearMooring = NearMooring;
             if (block == ExitBlock.Moving) { GameNotice.Show(NoticeMoving); return false; }
             if (block != ExitBlock.None) { GameNotice.Show(NoticeNoExit); return false; }
             if (!grounded) Debug.LogWarning("UYARI FloodBoatSeat: iniş noktasının altında statik zemin bulunamadı, biniş noktasının y'si kullanıldı (" + point.y.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ")");
 
+            Release(point, nearMooring);
+            return true;
+        }
+
+        // Oyuncuyu koltuktan indirir: ebeveyn, kapatılan bileşenler / collider'lar, kamera ve sürücü yükü geri yüklenir.
+        private void Release(Vector3 point, bool moorAtMooring)
+        {
             Transform root = player.transform;
             Vector3 face = boat.transform.position - point; face.y = 0f;
-            Quaternion facing = face.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(face.normalized, Vector3.up) : boardingSpot.rotation;
+            Quaternion facing = face.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(face.normalized, Vector3.up) : boardingSpot != null ? boardingSpot.rotation : root.rotation;
 
             root.SetParent(savedParent, true);
             SetSeated(seatedAnimator, 0);
@@ -332,7 +495,9 @@ namespace RescueFlood
             player.Teleport(point, facing);
 
             boat.Payload -= driverMass;
-            boat.MoorAt(boat.MooringPoint, boat.MooringYawDeg);
+            // demir yakınında demire bağlanır; uzakta (sığlıkta / kıyıda inildiyse) olduğu yerde tutulur — demire doğru sürüklenmez
+            if (moorAtMooring) boat.MoorAt(boat.MooringPoint, boat.MooringYawDeg);
+            else boat.HoldHere();
 
             if (orbitCamera != null && cameraSaved)
             {
@@ -349,6 +514,35 @@ namespace RescueFlood
             lockedAt = Time.time;
             Exits++;
             LastExitPoint = point;
+        }
+
+        /// Zorunlu iniş (koltuk bileşeni / bot kapatılırken): hız, demire uzaklık ve biniş kilidi aranmaz. Nokta: bulunabiliyorsa olağan
+        /// iniş noktası (biniş noktası ya da yedek kıyı noktası), yoksa biniş noktasının zemini; bot demire bağlanır.
+        public bool ForceExit()
+        {
+            if (!PlayerAboard || boat == null || player == null) return false;
+            if (player.transform.parent != (boat.DriverSeat != null ? boat.DriverSeat : boat.transform)) return false;
+            Vector3 point; bool moorHere = false;
+            if (boardingSpot != null)
+            {
+                bool near = NearMooring;
+                GroundedExitPoint(out point);
+                if (!(near && HullDistance(point, out _) >= 0.35f && CapsuleFree(point)))
+                {
+                    Vector3 spotGround = point;
+                    BuildExitCandidates(near, point);
+                    float bestScore = float.PositiveInfinity;
+                    for (int i = 0; i < exitCandidates.Count; i++)
+                    {
+                        if (exitBias[i] >= bestScore || !Standable(exitCandidates[i], out Vector3 g)) continue;
+                        bestScore = exitBias[i]; point = g;
+                    }
+                    if (float.IsInfinity(bestScore)) point = spotGround;
+                    else moorHere = !near;
+                }
+            }
+            else point = player.transform.position;
+            Release(point, !moorHere);
             return true;
         }
 

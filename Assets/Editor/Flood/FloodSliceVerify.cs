@@ -26,6 +26,8 @@ using UnityEngine.SceneManagement;
 ///           Rota: collider'lara ışınla ölçülen derinlik + yapı açıklığı ızgarasında A*; izleme: saf takip, tuşlar ikili (klavye gibi).
 ///           Gerçek zamanlı fizik + basit otomatik sürücü: G1/G2/G4 süreleri ve sonuçları koşudan koşuya değişebilir.
 ///   Tur 3 — durum sızıntısı (her turun başında aynı başlangıç denetimi) + G5 kare süresi (ana kamera her kare 1920×1080'e çizdirilir).
+///   N5 (oynanış düzeltmeleri): Tur 1 N5-4 (al ölçütü yanaşma noktası), N5-2 (gövde biniş noktasını kapatınca yedek iniş); Tur 2 N5-5 (W + A/D),
+///           N5-1 (Pad kıyısı ve açık su sığlığından gerçek S ile kurtulma); Tur 3 N5-6 / N5-7 (koltuk / bot kapat-aç: zorunlu iniş, yolcu sıfırlama).
 /// Batch (GRAFİKLİ; -nographics olmaz): -executeMethod FloodSliceVerify.Run → Captures/Flood/floodslice_report.txt, son satır
 /// FLOODSLICE VERIFY OK|FAILED. Kurulum denetimi (edit): FloodSliceVerify.RunSetupCheck → Captures/Flood/floodslice_setup_report.txt,
 /// son satır FLOODSLICE SETUP OK|FAILED (FLOOD_EXPECT_FAIL=1: köylüsüz kurulum beklenir).
@@ -711,6 +713,49 @@ public static class FloodSliceVerify
             "en küçük up·y " + F3(minUp) + ", " + framesD + " kare, en yüksek hız " + F2(maxSpeed) + " m/s, yol (kuş uçuşu) " + F0(HDist(startD, boat.transform.position)) + " m, su " + mission.WaterRespawns + ", demire çekme " + (director.Recoveries - rec0));
         Line("  E3j (bilgi, çizim zorlanmadan; batchmode oyun görünümü çizmez): " + statsD.Summary() + "; sahnedeki etkin Animator " + animators);
 
+        // ---- N5-4: "bota al" ölçütü yanaşma noktası — evin arkasından (grup merkezine ≤ 13 m ama yanaşma noktasından uzak) açılmaz ----
+        {
+            var n4g = roster.groups[director.TargetIndex];
+            Vector3 n4Best = Vector3.zero; float n4Dock = -1f; int n4Cand = 0;
+            for (float r = 4f; r <= 12.5f; r += 1.5f)
+                for (int a = 0; a < 24; a++)
+                {
+                    float ang = a * 15f * Mathf.Deg2Rad;
+                    Vector3 p = new Vector3(n4g.center.x + Mathf.Sin(ang) * r, 0f, n4g.center.z + Mathf.Cos(ang) * r);
+                    float dd = HDist(p, n4g.dockPoint);
+                    if (dd < director.loadRange + 1.5f) continue;
+                    if (ProbeDepthMin(c, p.x, p.z, 1.5f) < 1.0f || BoxBlocked(c, p.x, p.z, 2.6f)) continue;
+                    n4Cand++;
+                    if (dd > n4Dock) { n4Dock = dd; n4Best = p; }
+                }
+            if (n4Dock < 0f) Fail("N5-4 evin arkasında ölçüm noktası", "grup merkezine ≤ 12.5 m, yanaşma noktasına > " + F1(director.loadRange + 1.5f) + " m, derin ve boş su noktası bulunamadı");
+            else
+            {
+                seat.SetTestInput(false);
+                boat.PlaceOnWater(n4Best, n4g.dockYawDeg);
+                float n4T = Time.time, n4Speed = 0f; int n4Frames = 0, n4Load = 0; string n4Hint = "";
+                while (Time.time - n4T < 2f)
+                {
+                    yield return null;
+                    n4Frames++;
+                    if (hakem.Current == FloodInteraction.FloodAction.Load) n4Load++;
+                    n4Speed = Mathf.Max(n4Speed, boat.HorizontalSpeed);
+                    n4Hint = hakem.Hint;
+                }
+                Vector3 n4Pos = boat.transform.position;
+                float n4Center = HDist(n4Pos, n4g.center), n4DockNow = HDist(n4Pos, n4g.dockPoint);
+                var n4Marker = GameObject.Find(FloodRescueDirector.MarkerName);
+                Transform n4Buoy = n4Marker != null ? n4Marker.transform.Find(FloodRescueDirector.DockMarkerName) : null;
+                float n4BuoyErr = n4Buoy != null ? HDist(n4Buoy.position, n4g.dockPoint) : float.MaxValue;
+                Check("N5-4 evin arkasında (grup merkezine ≤ 13 m — eski kuralla açılırdı —, yanaşma noktasına > loadRange " + F0(director.loadRange) + " m), bot durgun (≤ " + F1(director.dockMaxSpeed) +
+                      " m/s): 2 sn boyunca 'al' AÇILMADI; ipucu yanaşma noktasını gösteriyor; mavi şamandıra yanaşma noktasında (≤ 0.05 m)",
+                    n4Load == 0 && n4Frames > 20 && n4Center <= 13f && n4DockNow > director.loadRange && n4Speed <= director.dockMaxSpeed && n4Hint.StartsWith(FloodRescueDirector.HintDockPrefix, StringComparison.Ordinal) &&
+                    n4BuoyErr <= 0.05f && n4Buoy.GetComponentsInChildren<Renderer>().Length >= 2,
+                    "bot " + V(n4Pos) + ": grup merkezine " + F1(n4Center) + " m, yanaşma noktasına " + F1(n4DockNow) + " m, en yüksek hız " + F2(n4Speed) + " m/s, 'al' açık kare " + n4Load + " / " + n4Frames + ", ipucu '" + n4Hint +
+                    "', şamandıra sapması " + (n4Buoy != null ? F3(n4BuoyErr) + " m" : "şamandıra yok") + ", aday nokta " + n4Cand);
+            }
+        }
+
         // ---- e-h: yükle, (ilk seferde f: botta oturma), indir; hedef grup tamamlanana dek ----
         int trips = 0; bool seatMeasured = false;
         int targetKey0 = director.TargetGroupKey;
@@ -830,6 +875,64 @@ public static class FloodSliceVerify
         {
             float ex = Valley.PadEdgeX, zc = FloodSliceLayout.PadCenterZ, wl = Valley.WaterLevel(zc);
             Shoot("dilim_pad", new Vector3(ex + 4.5f, wl + 4.5f, zc - 2.5f), new Vector3(ex - 10f, wl + 1.0f, zc - 9.5f), 60f);
+        }
+
+        // ---- N5-2: indirmeden sonra otomatik demirde, bot biniş noktasını kendi gövdesiyle kapatsa da "in" açılır ve güvenli yere inilir ----
+        {
+            Vector3[] n2Off = { new Vector3(-0.95f, 0f, -0.8f), new Vector3(-0.6f, 0f, 0f), new Vector3(-0.9f, 0f, 0.9f), new Vector3(0f, 0f, 0f), new Vector3(-0.4f, 0f, -0.5f), new Vector3(0.3f, 0f, 0.5f) };
+            float[] n2Yaw = { -59f, -90f, -120f, 0f, 180f, 90f };
+            int n2Ok = 0, n2Alt = 0, n2Covered = 0; var n2Notes = new List<string>();
+            for (int k = 0; k < n2Off.Length && seat.PlayerAboard; k++)
+            {
+                seat.SetTestInput(false);
+                boat.PlaceOnWater(moor + n2Off[k], n2Yaw[k]);
+                // otomatik demir devreye girene dek bekle (girdisiz 1.5 sn), sonra "in" en geç 6 sn içinde açık olmalı
+                float n2T = Time.time, n2Open = -1f; bool n2Auto = false, n2CoveredAtOpen = false;
+                while (Time.time - n2T < 9f)
+                {
+                    yield return null;
+                    n2Auto |= director.AutoMoored;
+                    if (Time.time - n2T >= 3f && n2Auto && hakem.Current == FloodInteraction.FloodAction.Exit) { n2Open = Time.time - n2T; break; }
+                }
+                Vector3 n2Boat = boat.transform.position; float n2Head = HeadingOf(boat.transform);
+                n2CoveredAtOpen = seat.HullDistance(spot, out _) < 0.35f;
+                if (n2CoveredAtOpen) n2Covered++;
+                int n2Water = mission.WaterRespawns, n2Exits = seat.Exits, n2Fall = c.fall != null ? c.fall.Respawns : 0;
+                hakem.PressForTest();
+                yield return null; yield return null;
+                bool n2Out = !seat.PlayerAboard && seat.Exits == n2Exits + 1;
+                Vector3 n2Land = seat.LastExitPoint;
+                float n2Hull = n2Out ? seat.HullDistance(n2Land, out _) : -1f, n2Depth = Valley.WaterLevel(n2Land.z) - n2Land.y;
+                foreach (var w in Wait(1.5f)) yield return null;
+                float n2Moved = n2Out ? HDist(player.transform.position, n2Land) : -1f;
+                bool n2Safe = n2Out && mission.WaterRespawns == n2Water && (c.fall == null || c.fall.Respawns == n2Fall) && n2Depth <= seat.exitWadeDepth + 0.01f && n2Hull >= 0.35f && n2Moved <= 1.0f &&
+                              (c.cc == null || c.cc.enabled) && player.transform.parent == null;
+                bool n2AtSpot = n2Out && HDist(n2Land, spot) <= 0.05f;
+                if (n2Open >= 0f && n2Safe) n2Ok++;
+                if (n2Out && !n2AtSpot) n2Alt++;
+                n2Notes.Add("[" + F0(n2Yaw[k]) + "° → bot " + V(n2Boat) + " başlık " + F0(n2Head) + "°, biniş noktası gövdenin altında " + (n2CoveredAtOpen ? "EVET" : "hayır") + ": 'in' " + (n2Open >= 0f ? F1(n2Open) + " sn'de açık" : "AÇILMADI") +
+                            ", " + (n2Out ? (n2AtSpot ? "biniş noktasına" : "yedek noktaya " + V(n2Land) + " (biniş noktasına " + F2(HDist(n2Land, spot)) + " m)") + " inildi, gövdeye " + F2(n2Hull) + " m, su derinliği " + F2(n2Depth) +
+                            " m, 1.5 sn'de kayma " + F2(n2Moved) + " m, su " + n2Water + " → " + mission.WaterRespawns : "İNİLEMEDİ (" + ExitDiagnosis(c) + ")") + "]");
+                if (seat.PlayerAboard) break;
+                // yeniden bin (bot demire konur; oyuncu biniş noktasına ışınlanır — bu kısım ölçüm değil, hazırlık)
+                boat.PlaceOnWater(moor, moorYaw);
+                foreach (var w in Wait(0.6f)) yield return null;
+                player.Teleport(spot, FaceTo(spot, boat.transform.position));
+                float n2B = Time.time;
+                while (Time.time - n2B < 3f) { yield return null; if (hakem.Current == FloodInteraction.FloodAction.Board) break; }
+                hakem.PressForTest();
+                n2B = Time.time;
+                while (Time.time - n2B < 1f) { yield return null; if (seat.PlayerAboard) break; }
+                if (!seat.PlayerAboard) break;
+                foreach (var w in Wait(seat.lockoutSeconds + 0.1f)) yield return null;
+            }
+            Check("N5-2 indirmeden sonra, girdisiz bot otomatik demirdeyken " + n2Off.Length + " başlık / konumda (ilki bulgudaki poz: demire (−0.95, −0.8), başlık −59°): 'in' ≤ 9 sn içinde açık, E ile inilir; iniş noktası gövde dışında (≥ 0.35 m), " +
+                  "su derinliği ≤ " + F2(seat.exitWadeDepth) + " m, oyuncu suya düşmez / savrulmaz; en az bir pozda biniş noktası gövdenin altındayken yedek noktaya inildi",
+                n2Ok == n2Off.Length && n2Alt >= 1 && n2Covered >= 1 && seat.PlayerAboard,
+                n2Ok + " / " + n2Off.Length + " poz başarılı, yedek noktaya iniş " + n2Alt + ", biniş noktası gövde altında kalan poz " + n2Covered + "; " + string.Join(" ", n2Notes));
+            if (!seat.PlayerAboard) { Fail("Tur 1 sürdürülemiyor", "N5-2 sonrasında oyuncu botta değil"); yield break; }
+            boat.PlaceOnWater(moor, moorYaw);
+            foreach (var w in Wait(0.5f)) yield return null;
         }
 
         // ---- i: in, masada rapor, takipçi sonucu ----
@@ -1199,9 +1302,9 @@ public static class FloodSliceVerify
         public bool stationTest, useApproach, approachUsed; public float approachYaw;
         // sonuç
         public bool planned, pressed, timedOut; public Route route;
-        public float pressFlow;
+        public float pressFlow, maxBoth;   // maxBoth: aynı karede min(|gaz|, |dümen|) en büyüğü (klavye W + A/D birbirini kısmıyor mu)
         public float driveSeconds, maxSpeed, pathDriven, firstActionAt = -1f, firstActionDist, firstActionCenter, firstActionSpeed, pressDist, pressSpeed, pressForward, pressHeadingErr, pressCenter, minUp = 1f;
-        public int stuck, replans, recoveries, frames, uTurnFrames, inPlaceFrames;
+        public int stuck, replans, recoveries, unstucks, frames, uTurnFrames, inPlaceFrames;
         public EPress press;
         public string stationContact = "", driftContact = "";
         public float stationDist, stationFlow;
@@ -1223,7 +1326,7 @@ public static class FloodSliceVerify
         public string Summary()
         {
             return label + ": rota " + (route != null ? F0(route.length) + " m (" + route.cells + " hücre, dar " + route.softCells + ", ölçülen hücre " + route.evaluated + (approachUsed ? ", teğet yaklaşma noktasıyla" : "") + ")" : "YOK") + ", sürüş " + F1(driveSeconds) + " sn, gidilen yol " + F0(pathDriven) +
-                   " m, ortalama " + (driveSeconds > 0f ? F1(pathDriven / driveSeconds) : "-") + " m/s, en yüksek " + F1(maxSpeed) + " m/s, takılma " + stuck + ", U dönüşü " + uTurnFrames + " kare, yerinde dönüş " + inPlaceFrames + " kare, yeniden rota " + replans + ", demire çekme " + recoveries + ", en küçük up·y " + F2(minUp) +
+                   " m, ortalama " + (driveSeconds > 0f ? F1(pathDriven / driveSeconds) : "-") + " m/s, en yüksek " + F1(maxSpeed) + " m/s, takılma " + stuck + ", U dönüşü " + uTurnFrames + " kare, yerinde dönüş " + inPlaceFrames + " kare, yeniden rota " + replans + ", demire çekme " + recoveries + " (sıkışmadan açık suya " + unstucks + "), en küçük up·y " + F2(minUp) +
                    "; '" + want + "' ipucu ilk " + (firstActionAt >= 0f ? F1(firstActionAt) + " sn'de (hedefe " + F1(firstActionDist) + " m" + (want == FloodInteraction.FloodAction.Load ? ", grup merkezine " + F1(firstActionCenter) + " m" : "") + ", hız " +
                    F2(firstActionSpeed) + " m/s)" : "GÖRÜLMEDİ") + "; E anında hedefe " + F2(pressDist) + " m" + (want == FloodInteraction.FloodAction.Load ? ", grup merkezine " + F1(pressCenter) + " m" : "") + ", yere göre hız " + F2(pressSpeed) +
                    " m/s (ileri " + F2(pressForward) + "), başlık farkı " + F0(pressHeadingErr) + "°, o noktada akıntı " + F2(pressFlow) + " m/s";
@@ -1278,10 +1381,10 @@ public static class FloodSliceVerify
         return max;
     }
 
-    // Tam gazda U dönüşü (çap ~17 m) için o yanda yer var mı
+    // Tam gazda U dönüşü (N5'ten sonra çap ~10 m) için o yanda yer var mı
     private static bool SideRoom(Ctx c, float heading, int side)
     {
-        return FreeDistance(c, heading, 20f) >= 10f && FreeDistance(c, heading + side * 45f, 20f) >= 13f && FreeDistance(c, heading + side * 90f, 20f) >= 18f;
+        return FreeDistance(c, heading, 20f) >= 7f && FreeDistance(c, heading + side * 45f, 20f) >= 9f && FreeDistance(c, heading + side * 90f, 20f) >= 12f;
     }
 
     /// Tuşlarla (W/A/S/D ikili) rotayı izler; hedef eylem (al / indir) açıkken ve hedefe pressRadius içinde iken (ya da eylem pressAfterAvail
@@ -1292,7 +1395,7 @@ public static class FloodSliceVerify
         leg.route = PlanLeg(c, leg);
         leg.planned = leg.route != null;
         if (!leg.planned) yield break;
-        int rec0 = director.Recoveries;
+        int rec0 = director.Recoveries, uns0 = director.Unstucks;
         float t0 = Time.time, sArc = 0f, stuckTimer = 0f, reverseUntil = -1f, availSince = -1f, nextTrace = 0f, lastErr = 0f, turnEnd = 0f, slowTurn = 0f;
         float lastHeading = HeadingOf(boat.transform);
         int uSide = 0, turn = 0; string lastKeys = "";   // turn: 0 yok, 1 geri çık, 2 dur ve seç, 3 U dönüşü, 4 yerinde dönüş
@@ -1309,6 +1412,7 @@ public static class FloodSliceVerify
             leg.pathDriven += HDist(pos, last); last = pos;
             leg.maxSpeed = Mathf.Max(leg.maxSpeed, speed);
             leg.minUp = Mathf.Min(leg.minUp, Vector3.Dot(boat.transform.up, Vector3.up));
+            leg.maxBoth = Mathf.Max(leg.maxBoth, Mathf.Min(Mathf.Abs(boat.Throttle), Mathf.Abs(boat.Steer)));
             leg.frames++;
             bool avail = hakem.Current == leg.want;
             if (avail && leg.firstActionAt < 0f) { leg.firstActionAt = now; leg.firstActionDist = dGoal; leg.firstActionCenter = HDist(pos, center); leg.firstActionSpeed = speed; }
@@ -1479,6 +1583,7 @@ public static class FloodSliceVerify
         }
         if (!leg.pressed) leg.driveSeconds = Time.time - t0;
         leg.recoveries = director.Recoveries - rec0;
+        leg.unstucks = director.Unstucks - uns0;
         keys.None(); keys.Send();
     }
 
@@ -1582,6 +1687,8 @@ public static class FloodSliceVerify
         Check("G1/G3 gerçek E ile alma: o karede hakem tüketti; k kişi ≤ 0.6k + 2.5 sn içinde botta; alma sırasında bot ≤ 1.0 m kaydı",
             out1.pressed && out1.press.Clean && loadSeconds >= 0f && loadSeconds <= 0.6f * k0 + 2.5f && pax.Count == k0 && loadDrift <= 1.0f,
             (out1.press != null ? out1.press.Detail() : "E yok") + "; k " + pax.Count + " / " + k0 + ", alma süresi " + F2(loadSeconds) + " sn (sınır " + F1(0.6f * k0 + 2.5f) + "), bot kayması " + F2(loadDrift) + " m");
+        Check("N5-5 gerçek klavyede W + A/D birlikte: aynı karede |gaz| ve |dümen| ≥ 0.99 (eksenler birbirini kısmıyor; eskiden 0.71)", out1.maxBoth >= 0.99f,
+            "sürüş boyunca aynı karede min(|gaz|, |dümen|) en çok " + F2(out1.maxBoth));
         if (pax.Count == 0) { Fail("Tur 2 sürdürülemiyor", "ilk grup alınamadı"); yield break; }
 
         // ---- G1: grup 1 → Pad (gerçek sürüş), indir ----
@@ -1698,15 +1805,101 @@ public static class FloodSliceVerify
                 string why = openAt >= 0f ? "" : ExitDiagnosis(c);
                 string ground = StuckDiagnosis(c);
                 Vector3 before = boat.transform.position;
-                float ts = Time.time;
-                while (Time.time - ts < 3f) { keys.None(); keys.s = true; keys.Send(); yield return null; }
+                int recPad = director.Recoveries;
+                float ts = Time.time, freedPad = -1f;
+                while (Time.time - ts < 10f)
+                {
+                    keys.None(); keys.s = true; keys.Send(); yield return null;
+                    if (HDist(boat.transform.position, before) >= 3f || director.Recoveries > recPad) { freedPad = Time.time - ts; break; }
+                }
                 keys.None(); keys.Send();
                 float backed = HDist(boat.transform.position, before);
                 tw = Time.time; float reopenAt = -1f;
                 while (Time.time - tw < 15f) { yield return null; if (hakem.Current == FloodInteraction.FloodAction.Exit) { reopenAt = Time.time - tw; break; } }
-                string after = "; " + ground + "; sonra S ile 3 sn geri: bot " + F2(backed) + " m geri çıktı, tuşsuz beklemede 'in' " + (reopenAt >= 0f ? F1(reopenAt) + " sn sonra açık" : "15 sn içinde açılmadı (" + ExitDiagnosis(c) + ")");
-                if (openAt >= 0f) Line("  G6 bot Pad kıyısına burundan bindirildi (biniş noktası hedeflendi), tuşlar bırakıldı: 'in' eylemi " + F1(openAt) + " sn sonra açıldı; " + beached + after);
-                else Warn("G6 bot Pad kıyısına burundan bindirildi (biniş noktası hedeflendi), tuşlar bırakıldı: 'in' eylemi 10 sn içinde AÇILMADI", beached + "; " + why + after);
+                string after = "; " + ground + "; sonra S: bot " + (freedPad >= 0f ? F1(freedPad) + " sn'de " : "10 sn'de yalnız ") + F2(backed) + " m geri çıktı (kurtarma " + (director.Recoveries - recPad) + "), tuşsuz beklemede 'in' " +
+                               (reopenAt >= 0f ? F1(reopenAt) + " sn sonra açık" : "15 sn içinde açılmadı (" + ExitDiagnosis(c) + ")");
+                Check("N5-1 Pad kıyısına burundan bindirilen bot (gerçek W; kıyıya dayandıktan sonra 1 sn daha gaz): 'in' ≤ 10 sn içinde açılır VE gerçek S ile ≤ 10 sn'de 3 m geri çıkar (ya da kurtarma tetiklenir). Geri çıktıktan sonraki 'in' durumu yalnız bilgidir (bot derin suda, demire > 5 m durursa 'in' kurala göre kapalıdır)",
+                    openAt >= 0f && freedPad >= 0f,
+                    "'in' " + (openAt >= 0f ? F1(openAt) + " sn sonra açıldı" : "10 sn içinde AÇILMADI (" + why + ")") + "; " + beached + after);
+            }
+
+            // ---- N5-1: açık sudaki sığlık (bulgu: (−112, −232) çevresi, derinlik 0.1–0.4 m) — bilerek sok, gerçek S ile kurtul ----
+            if (seat.PlayerAboard)
+            {
+                Vector3 shoal = Vector3.zero; float shoalDepth = float.PositiveInfinity; bool shoalFound = false;
+                for (float dx = -8f; dx <= 8f; dx += 1f)
+                    for (float dz = -8f; dz <= 8f; dz += 1f)
+                    {
+                        float x = -112f + dx, z = -232f + dz;
+                        if (BoxBlocked(c, x, z, 1.0f)) continue;
+                        float d = ProbeDepth(c, x, z, out _);
+                        float score = Mathf.Abs(d - 0.2f);
+                        if (d >= 0.05f && d <= 0.40f && score < Mathf.Abs(shoalDepth - 0.2f)) { shoalDepth = d; shoal = new Vector3(x, 0f, z); shoalFound = true; }
+                    }
+                Vector3 from = Vector3.zero; bool fromFound = false;
+                if (shoalFound)
+                    for (float r = 12f; r <= 20f && !fromFound; r += 2f)
+                        for (int a = 0; a < 24 && !fromFound; a++)
+                        {
+                            float ang = a * 15f * Mathf.Deg2Rad;
+                            Vector3 p = shoal + new Vector3(Mathf.Sin(ang) * r, 0f, Mathf.Cos(ang) * r);
+                            if (ProbeDepthMin(c, p.x, p.z, 1.5f) < 1.2f || BoxBlocked(c, p.x, p.z, 2.6f)) continue;
+                            bool clear = true;
+                            for (float u = 2f; u < r - 0.5f && clear; u += 1.5f)
+                            {
+                                Vector3 q = Vector3.Lerp(p, shoal, u / r);
+                                if (BoxBlocked(c, q.x, q.z, 1.2f)) clear = false;
+                            }
+                            if (clear) { from = p; fromFound = true; }
+                        }
+                if (!shoalFound || !fromFound)
+                    Fail("N5-1 sığlık (−112, −232)", shoalFound ? "sığlığa " + V(shoal) + " (derinlik " + F2(shoalDepth) + " m) düz, derin bir yaklaşma hattı bulunamadı" : "çevresinde (±8 m) derinliği 0.05–0.40 m olan nokta bulunamadı (harita değişmiş olabilir)");
+                else
+                {
+                    // hazırlık: bot sığlığın 12–20 m açığındaki derin suya konur (yol ölçülmez); buradan sonrası gerçek tuşlar
+                    boat.PlaceOnWater(from, Mathf.Atan2(shoal.x - from.x, shoal.z - from.z) * Mathf.Rad2Deg);
+                    foreach (var w in Wait(0.4f)) yield return null;
+                    int recShoal = director.Recoveries;
+                    float tIn = Time.time, slow = 0f, maxIn = 0f; bool grounded = false;
+                    while (Time.time - tIn < 12f)
+                    {
+                        Vector3 bp = boat.transform.position;
+                        float berr = Mathf.DeltaAngle(HeadingOf(boat.transform), Mathf.Atan2(shoal.x - bp.x, shoal.z - bp.z) * Mathf.Rad2Deg);
+                        keys.None();
+                        keys.w = true; keys.d = berr > 6f && HDist(bp, shoal) > 3f; keys.a = berr < -6f && HDist(bp, shoal) > 3f;
+                        keys.Send();
+                        yield return null;
+                        maxIn = Mathf.Max(maxIn, boat.HorizontalSpeed);
+                        slow = Time.time - tIn > 1.5f && boat.HorizontalSpeed < 0.2f ? slow + Time.deltaTime : 0f;
+                        if (slow >= 1.0f) { grounded = true; break; }
+                        if (director.Recoveries > recShoal) break;
+                    }
+                    keys.None(); keys.Send();
+                    foreach (var w in Wait(1.0f)) yield return null;
+                    Vector3 stuckPos = boat.transform.position;
+                    string stuckDiag = StuckDiagnosis(c);
+                    bool shallows = seat.HullInShallows, exitOpen = hakem.Current == FloodInteraction.FloodAction.Exit;
+                    float tOut = Time.time, freed = -1f; int recBefore = director.Recoveries;
+                    while (Time.time - tOut < 10f)
+                    {
+                        keys.None(); keys.s = true; keys.Send(); yield return null;
+                        if (HDist(boat.transform.position, stuckPos) >= 3f || director.Recoveries > recBefore) { freed = Time.time - tOut; break; }
+                    }
+                    keys.None(); keys.Send();
+                    float outDist = HDist(boat.transform.position, stuckPos);
+                    foreach (var w in Wait(0.5f)) yield return null;
+                    Check("N5-1 açık sudaki sığlığa (derinlik 0.05–0.40 m) gerçek W ile bilerek sokulan bot: oturdu; durmuşken 'in' açık (kilit yok); gerçek S ile ≤ 10 sn'de 3 m geri çıktı ya da kurtarma tetiklendi; devrilmedi",
+                        grounded && shallows && exitOpen && freed >= 0f && Vector3.Dot(boat.transform.up, Vector3.up) >= 0.85f,
+                        "sığlık " + V(shoal) + " (ışınla ölçülen derinlik " + F2(shoalDepth) + " m), yaklaşma " + V(from) + "; giriş hızı en çok " + F1(maxIn) + " m/s, oturdu " + grounded + " → bot " + V(stuckPos) + ", gövde sığlıkta " + shallows +
+                        ", durmuşken hakem " + (exitOpen ? "Exit ('in' açık)" : hakem.Current.ToString()) + "; S: " + (freed >= 0f ? F1(freed) + " sn'de " + F2(outDist) + " m" : "10 sn'de yalnız " + F2(outDist) + " m") + ", kurtarma (giriş / çıkış) " +
+                        (recBefore - recShoal) + " / " + (director.Recoveries - recBefore) + "; " + stuckDiag);
+                    // derin suda (yanaşma noktası) iniş kapalı kalmalı
+                    boat.PlaceOnWater(director.DockPoint, director.DockYawDeg);
+                    foreach (var w in Wait(1.0f)) yield return null;
+                    bool deepExit = hakem.Current == FloodInteraction.FloodAction.Exit || seat.CanExit(out _);
+                    Check("N5-1 karşı örnek: derin suda (hedef grubun yanaşma noktası) durgun botta 'in' KAPALI", !deepExit && !seat.HullInShallows,
+                        "yanaşma noktası derinliği " + F2(Valley.Depth(director.DockPoint.x, director.DockPoint.z)) + " m, hakem " + hakem.Current + ", CanExit " + seat.CanExit(out _) + ", gövde sığlıkta " + seat.HullInShallows);
+                }
             }
             keys.None(); keys.Send();
             if (pax.Count > 0)
@@ -1745,9 +1938,9 @@ public static class FloodSliceVerify
             Line("  " + legS.Summary());
             Line("    rota (her ~10 m): " + legS.RouteText());
             ReportStation(legS, strongestFlow, director);
-            Check("G2 akıntısı en güçlü gruba (yanaşma noktasında " + F2(strongestFlow) + " m/s) gerçek sürüşle varıldı ve 'al' eylemi açıldı (oyunun kuralı: grup merkezine ≤ " + F0(director.loadRange) + " m ve yere göre hız ≤ " +
+            Check("G2 akıntısı en güçlü gruba (yanaşma noktasında " + F2(strongestFlow) + " m/s) gerçek sürüşle varıldı ve 'al' eylemi açıldı (oyunun kuralı, N5: YANAŞMA NOKTASINA ≤ " + F0(director.loadRange) + " m ve yere göre hız ≤ " +
                   F1(director.dockMaxSpeed) + " m/s; demire çekme / devrilme yok)",
-                legS.planned && legS.pressed && !legS.timedOut && legS.firstActionAt >= 0f && legS.pressCenter <= director.loadRange && legS.recoveries == 0 && legS.minUp >= 0.85f,
+                legS.planned && legS.pressed && !legS.timedOut && legS.firstActionAt >= 0f && legS.pressDist <= director.loadRange && legS.firstActionDist <= director.loadRange + 0.5f && legS.recoveries == 0 && legS.minUp >= 0.85f,
                 legS.planned ? (legS.pressed ? "'al' ilk " + F1(legS.firstActionAt) + " sn'de açıldı (yanaşma noktasına " + F1(legS.firstActionDist) + " m, grup merkezine " + F1(legS.firstActionCenter) + " m, hız " + F2(legS.firstActionSpeed) +
                     " m/s); E anında yanaşma noktasına " + F2(legS.pressDist) + " m, grup merkezine " + F1(legS.pressCenter) + " m, yere göre hız " + F2(legS.pressSpeed) + " m/s, o noktada akıntı " + F2(legS.pressFlow) + " m/s, sürüş " + F1(legS.driveSeconds) + " sn" :
                     "E'ye basılamadı (zaman aşımı " + legS.timedOut + ", 'al' ilk " + (legS.firstActionAt >= 0f ? F1(legS.firstActionAt) + " sn'de" : "hiç") + ")") : "rota bulunamadı");
@@ -1768,7 +1961,7 @@ public static class FloodSliceVerify
     private static void ReportStation(Leg leg, float flow, FloodRescueDirector director)
     {
         if (leg.stationSeconds <= 0f) { Line("  G2 istasyon denemesi yapılamadı (yanaşma noktasına varılamadı)."); return; }
-        Line("  G2 ölçüm (yanaşma noktasındaki akıntı " + F2(flow) + " m/s, alma hız eşiği " + F1(director.dockMaxSpeed) + " m/s, menzil " + F0(director.loadRange) + " m): ölçüm yanaşma noktasına " + F1(leg.stationDist) +
+        Line("  G2 ölçüm (yanaşma noktasındaki akıntı " + F2(flow) + " m/s, alma hız eşiği " + F1(director.dockMaxSpeed) + " m/s, menzil yanaşma noktasına " + F0(director.loadRange) + " m): ölçüm yanaşma noktasına " + F1(leg.stationDist) +
              " m uzakta başladı (oradaki akıntı " + F2(leg.stationFlow) + " m/s); tuşlarla yerinde tutma " + F1(leg.stationSeconds) + " sn → 'al' açık kalma oranı %" +
              F0(leg.stationAvail * 100f) + ", yere göre hız ortalama " + F2(leg.stationSpeedMean) + " / en çok " + F2(leg.stationSpeedMax) + " m/s, tutma noktasından en çok " + F1(leg.stationDistMax) + " m; tuşlar bırakılınca " +
              F1(leg.driftSeconds) + " sn → 'al' açık kalma oranı %" + F0(leg.driftAvail * 100f) + (leg.driftLostAt >= 0f ? " (ilk " + F2(leg.driftLostAt) + " sn'de kapandı)" : " (hiç kapanmadı)") + ", sürüklenme " + F1(leg.driftDist) +
@@ -1840,6 +2033,81 @@ public static class FloodSliceVerify
         rt.Release();
         UnityEngine.Object.Destroy(rt);
         UnityEngine.Object.Destroy(one);
+        // ---- N5-6 / N5-7: oyuncu ve yolcular bottayken koltuk bileşeni / bot GameObject'i kapatılıp açılır ----
+        {
+            boat.PlaceOnWater(director.mooringPoint, director.mooringYawDeg);
+            foreach (var w in Wait(1.0f)) yield return null;
+            // (a) yalnız koltuk bileşeni
+            float pay0 = boat.Payload; int ex0 = seat.Exits, water6 = mission.WaterRespawns;
+            bool aboard0 = seat.PlayerAboard && player.transform.parent == boat.DriverSeat;
+            seat.enabled = false;
+            bool relA = !seat.PlayerAboard && !FloodLink.PlayerAboard && player.transform.parent == null && player.enabled && (c.cc == null || c.cc.enabled) && (c.reader == null || c.reader.enabled) && (c.pi == null || c.pi.enabled) &&
+                        Mathf.Abs(boat.Payload - (pay0 - seat.driverMass)) <= 1e-3f &&
+                        (c.orbit == null || (Mathf.Approximately(c.orbit.distance, savedOrbitDistance) && Mathf.Approximately(c.orbit.pivotHeight, savedOrbitPivot) && c.orbit.obstructionIgnoreRoot != boat.transform));
+            Vector3 landA = player.transform.position;
+            float depthA = Valley.WaterLevel(landA.z) - landA.y, hullA = seat.HullDistance(landA, out _);
+            seat.enabled = true;
+            foreach (var w in Wait(1.5f)) yield return null;
+            bool stayedA = HDist(player.transform.position, landA) <= 1.0f && mission.WaterRespawns == water6;
+            player.Teleport(spot, FaceTo(spot, boat.transform.position));
+            t = Time.time;
+            while (Time.time - t < 3f) { yield return null; if (hakem.Current == FloodInteraction.FloodAction.Board) break; }
+            hakem.PressForTest();
+            t = Time.time;
+            while (Time.time - t < 1f) { yield return null; if (seat.PlayerAboard) break; }
+            bool reboardA = seat.PlayerAboard && boat.Mode == BoatMode.Driven;
+            Check("N5-6 oyuncu bottayken koltuk bileşeni kapatılınca aynı çağrıda zorunlu iniş: oyuncu koltuktan ayrıldı (ebeveyn yok), hareket bileşenleri / CharacterController / kamera geri yüklendi, sürücü yükü çıktı, suya düşmedi; bileşen açılınca yeniden binilebiliyor",
+                aboard0 && relA && depthA <= seat.exitWadeDepth + 0.01f && hullA >= 0.35f && stayedA && reboardA,
+                "önce botta " + aboard0 + ", kapatınca serbest " + relA + " (botta " + seat.PlayerAboard + ", yük " + F1(pay0) + " → beklenen " + F1(pay0 - seat.driverMass) + "), iniş " + V(landA) + " (su derinliği " + F2(depthA) + " m, gövdeye " + F2(hullA) +
+                " m), 1.5 sn sonra yerinde " + stayedA + ", su " + water6 + " → " + mission.WaterRespawns + ", yeniden biniş " + reboardA + ", iniş sayısı " + ex0 + " → " + seat.Exits);
+            if (!seat.PlayerAboard) { Fail("N5-6 sürdürülemiyor", "yeniden binilemedi"); yield break; }
+            foreach (var w in Wait(seat.lockoutSeconds + 0.1f)) yield return null;
+
+            // (b) bot GameObject'i (oyuncu + yolcular içinde)
+            var seated = pax.Aboard.OfType<FloodVillager>().ToList();
+            var all = AllVillagers(c.roster).ToList();
+            int waiting0 = director.RemainingAtSpot, target0 = director.TargetIndex;
+            water6 = mission.WaterRespawns;
+            boat.gameObject.SetActive(false);
+            yield return null; yield return null;
+            boat.gameObject.SetActive(true);
+            for (int i = 0; i < 4; i++) yield return null;
+            bool relB = !seat.PlayerAboard && player.transform.parent == null && player.gameObject.activeInHierarchy && player.enabled && (c.cc == null || c.cc.enabled) && (c.reader == null || c.reader.enabled) && (c.pi == null || c.pi.enabled) &&
+                        (c.orbit == null || (Mathf.Approximately(c.orbit.distance, savedOrbitDistance) && c.orbit.obstructionIgnoreRoot != boat.transform));
+            float worstHome = 0f; int notWaiting = 0, stillChild = 0;
+            foreach (var v in seated)
+            {
+                int idx = all.IndexOf(v);
+                if (v.Pose != RescuePose.Waiting) notWaiting++;
+                if (v.transform.IsChildOf(boat.transform)) stillChild++;
+                if (idx >= 0 && idx < savedVillagerPos.Count) worstHome = Mathf.Max(worstHome, Vector3.Distance(v.transform.position, savedVillagerPos[idx]));
+            }
+            bool massOk = Mathf.Abs(boat.Payload) <= 1e-3f && Mathf.Abs(boat.Body.mass - boat.hullMass) <= 1e-3f;
+            foreach (var w in Wait(1.5f)) yield return null;
+            Check("N5-6 bot GameObject'i (oyuncu + " + seated.Count + " yolcu içinde) kapatılıp açılınca ilk karelerde zorunlu iniş: oyuncu serbest ve etkin, bileşenleri açık, kamera geri yüklendi, suya düşmedi",
+                seated.Count > 0 && relB && mission.WaterRespawns == water6,
+                "serbest " + relB + " (botta " + seat.PlayerAboard + ", ebeveyn " + (player.transform.parent != null ? player.transform.parent.name : "yok") + "), oyuncu " + V(player.transform.position) + ", su " + water6 + " → " + mission.WaterRespawns);
+            Check("N5-7 aynı kapat/aç: oturan yolcular Seated → Waiting, botun çocuğu değil, kurulum konumunda (≤ 1e-3 m); yolcu kaydı ve yükü sıfır (kütle = gövde); hedef grupta bekleyen sayısı geri geldi",
+                seated.Count > 0 && notWaiting == 0 && stillChild == 0 && worstHome <= 1e-3f && pax.Count == 0 && !pax.Busy && pax.PendingRestores == 0 && massOk && director.TargetIndex == target0 &&
+                director.RemainingAtSpot == waiting0 + seated.Count,
+                seated.Count + " yolcu: Waiting olmayan " + notWaiting + ", hâlâ botun çocuğu " + stillChild + ", konum sapması en çok " + worstHome.ToString("E1", Inv) + " m, yolcu kaydı " + pax.Count + ", yük " + F1(boat.Payload) + ", kütle " +
+                F1(boat.Body.mass) + ", bekleyen " + waiting0 + " → " + director.RemainingAtSpot);
+            // grup yeniden yüklenebilir (hata buydu: Seated kalan kişiler bir daha alınamıyordu)
+            player.Teleport(spot, FaceTo(spot, boat.transform.position));
+            t = Time.time;
+            while (Time.time - t < 3f) { yield return null; if (hakem.Current == FloodInteraction.FloodAction.Board) break; }
+            hakem.PressForTest();
+            t = Time.time;
+            while (Time.time - t < 1f) { yield return null; if (seat.PlayerAboard) break; }
+            var lr7 = new LoadResult();
+            if (seat.PlayerAboard)
+            {
+                foreach (var w in Wait(seat.lockoutSeconds + 0.1f)) yield return null;
+                foreach (var w in TeleportLoad(c, lr7)) yield return null;
+            }
+            Check("N5-7 sıfırlanan grup yeniden bota alınabiliyor (PlaceOnWater(DockPoint) → PressForTest → k kişi botta)", seat.PlayerAboard && lr7.k == seated.Count && lr7.seconds >= 0f && pax.Count == seated.Count,
+                "botta " + seat.PlayerAboard + ", k " + lr7.k + " / " + seated.Count + ", süre " + F2(lr7.seconds) + " sn, botta oturan " + pax.Count);
+        }
         Check("Tur 3 istisna yok (üç tur)", exceptions == 0, exceptions + " istisna" + (exceptionLines.Count > 0 ? ": " + string.Join(" | ", exceptionLines) : ""));
     }
 

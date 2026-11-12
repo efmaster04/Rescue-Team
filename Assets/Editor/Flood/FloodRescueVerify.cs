@@ -26,6 +26,9 @@ public static class FloodRescueVerify
     private const string CopyPath = VerifyDir + "/FloodRescueVerify.unity";
     private const string FailCopyPath = VerifyDir + "/FloodRescueVerify_fail.unity";
     private const string RoundKey = "FloodRescueVerify.round";
+    // Yerleşim kuralı (FloodSeatVerify P6 ile aynı): yanaşma noktası grup merkezine en çok 12 m. N5'ten önce "loadRange − 1" (13 − 1) diye
+    // yazılıydı; loadRange artık yanaşma noktasına uzaklık olduğu için (7 m) sayı sabit olarak korunur.
+    private const float DockCenterMax = 12f;
     private static readonly string[] OwnedFiles =
     {
         "Assets/Scripts/Flood/Rescue/FloodInteraction.cs", "Assets/Scripts/Flood/Rescue/FloodInteraction.cs.meta",
@@ -295,16 +298,16 @@ public static class FloodRescueVerify
             float dc = HDist(g.dockPoint, g.center), dm = HDist(g.dockPoint, director.mooringPoint);
             minDockDepth = Mathf.Min(minDockDepth, depth); maxFlow = Mathf.Max(maxFlow, flow); maxDockCenter = Mathf.Max(maxDockCenter, dc); maxDockDist = Mathf.Max(maxDockDist, dm);
             if (depth < 1.0f) shallow++;
-            if (depth < 0.7f || flow > 1.5f || dc > director.loadRange - 1f || dm > FloodSliceLayout.DockDistanceMax || Mathf.Abs(dm - g.dockDistance) > 1e-2f) dockOk = false;
+            if (depth < 0.7f || flow > 1.5f || dc > DockCenterMax || dm > FloodSliceLayout.DockDistanceMax || Mathf.Abs(dm - g.dockDistance) > 1e-2f) dockOk = false;
             if (gi > 0 && roster.groups[gi - 1].dockDistance > g.dockDistance) sorted = false;
             Vector3 mean = Vector3.zero; float topY = float.NegativeInfinity;
             foreach (var m in g.members) { mean += m.transform.position; topY = Mathf.Max(topY, m.transform.position.y); }
             mean = mean / g.members.Count + Vector3.up * 1.1f;
             if (Vector3.Distance(mean, g.center) > 1e-3f || Mathf.Abs(topY - g.top.y) > 1e-3f) centerOk = false;
         }
-        Check("S2 her grup: dockPoint Depth ≥ 1.0 (ya da gerekçeli 0.7), |Flow| ≤ 1.5, |dock − center|_xz ≤ loadRange − 1, dockDistance ≤ 400 ve artan; center/top üyelerden",
+        Check("S2 her grup: dockPoint Depth ≥ 1.0 (ya da gerekçeli 0.7), |Flow| ≤ 1.5, |dock − center|_xz ≤ 12 m, dockDistance ≤ 400 ve artan; center/top üyelerden",
             dockOk && sorted && centerOk,
-            "en sığ " + F2(minDockDepth) + " m, en hızlı akıntı " + F2(maxFlow) + " m/s, en büyük dock-merkez " + F1(maxDockCenter) + " m (sınır " + F1(director.loadRange - 1f) + "), en uzak " + F0(maxDockDist) +
+            "en sığ " + F2(minDockDepth) + " m, en hızlı akıntı " + F2(maxFlow) + " m/s, en büyük dock-merkez " + F1(maxDockCenter) + " m (sınır " + F1(DockCenterMax) + "), en uzak " + F0(maxDockDist) +
             " m, sıralı " + sorted + ", center/top tutarlı " + centerOk + ", 1.0'dan sığ " + shallow);
         if (shallow > 0) Warn("S2 " + shallow + " grupta yanaşma derinliği < 1.0 (0.7 ile kabul)", "plan raporunda minDerinlik sütunu");
         int needV = FloodSliceLayout.VisibleGroupsMin(G), visPlaced = 0;
