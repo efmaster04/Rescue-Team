@@ -18,8 +18,18 @@ namespace RescueFlood
         public float mooringYawDeg;
         public Transform[] dropPoints;            // 24 nokta (kurucu atar)
         public Material targetMarkerMaterial;
-        public float loadRange = 13f, dockMaxSpeed = 1.2f, unloadRange = 6f;
+        [Tooltip("\"Bota al\" menzili: botun hedef grubun YANAŞMA NOKTASINA (mavi şamandıra) yatay uzaklığı (m). Grup merkezine değil: evin öbür yanından alınmaz.")]
+        public float loadRange = 7f;
+        public float dockMaxSpeed = 1.2f, unloadRange = 6f;
         public float capsizeUpDot = 0.3f, capsizeSeconds = 3f, stuckSeconds = 4f, boundsMargin = 30f;
+        [Tooltip("Sıkışma kurtarması: gövde sığlığa/karaya değerken |gaz| > 0.5 iken bot bu kadar sn boyunca noProgressRadius'tan çıkmaz ve noProgressYawDeg'den fazla dönmezse son iyi su konumuna (yoksa demire) alınır.")]
+        public float noProgressSeconds = 6f;
+        public float noProgressRadius = 1.0f, noProgressYawDeg = 25f;
+        [Tooltip("Son iyi su konumu: bot en az safeSpeed ile giderken gövde altı (orta / pruva / kıç) en az safeDepth derinlikteyse kaydedilir.")]
+        public float safeDepth = 1.2f;
+        public float safeSpeed = 1.5f;
+        [Tooltip("Yanaşma ipucu (\"Mavi şamandıraya yanaş\") bu uzaklıktan itibaren gösterilir (m).")]
+        public float dockGuideRange = 40f;
         [Tooltip("Oyuncu koltukta, gaz/dümen ~0 ve bot demire bu kadar yakınken (m) autoMoorDelay sn sonra bot kendiliğinden demirlenir; girdi gelince yeniden sürülür.")]
         public float autoMoorRange = 6f;
         public float autoMoorDelay = 1.5f;
@@ -35,7 +45,11 @@ namespace RescueFlood
         public const string NoticeGroupDone = "Grup kurtarma alanında. Sıradaki: mavi işaret. Masada rapor da verebilirsin.";
         public const string NoticeAllDone = "Herkes kurtarıldı! Koordinasyon masasına dön.";
         public const string NoticeRecovered = "Bot kurtarma alanına çekildi.";
+        public const string NoticeUnstuck = "Bot sıkıştı: açık suya çekildi.";
+        public const string HintDockPrefix = "Mavi şamandıraya yanaş (";         // + n + " m)"
+        public const string HintDockSlow = "Yavaşla: bota almak için botu durdur";
         public const string MarkerName = "Flood_HedefIsareti";
+        public const string DockMarkerName = "Yanasma";                         // mavi işaretin çocuğu: yanaşma noktasındaki şamandıra
 
         private enum Op { None, Load, Unload }
 
@@ -51,7 +65,11 @@ namespace RescueFlood
         private float capsizeTimer, stuckTimer, idleTimer;
         private bool autoMoored, subscribed;
         private GameObject marker;
-        private Transform markerBall;
+        private Transform markerBall, dockMarker, dockBall;
+        private Vector3 progressAnchor, lastSafePos;
+        private float progressYaw, progressTimer, lastSafeYaw;
+        private bool hasSafe;
+        private int unstucks;
 
         // ---- IFloodRescueProgress ----
         public int TargetCount { get { return roster != null && roster.isActiveAndEnabled ? roster.Rescuables.Count : 0; } }
@@ -103,6 +121,12 @@ namespace RescueFlood
             }
         }
         public int Recoveries { get { return recoveries; } }
+        /// Recoveries içinden "ilerleme yok / pervane havada" sıkışmasıyla son iyi su konumuna alınma sayısı.
+        public int Unstucks { get { return unstucks; } }
+        public bool HasSafePosition { get { return hasSafe; } }
+        public Vector3 SafePosition { get { return lastSafePos; } }
+        /// Yanaşma şamandırasının konumu (yanaşma noktası, su yüzeyinin 1.1 m üstü).
+        public Vector3 DockMarkerPosition { get { var g = TargetGroup; return g != null ? g.dockPoint + Vector3.up * 1.1f : Vector3.zero; } }
         public Vector3 MarkerPosition { get { var g = TargetGroup; return g != null ? g.top + Vector3.up * markerHeight : Vector3.zero; } }
         /// Bindirme/indirme aktarımı sürüyor (hakem bu sırada eylem sunmaz).
         public bool Busy { get { return op != Op.None || (passengers != null && passengers.Busy); } }
@@ -141,8 +165,8 @@ namespace RescueFlood
             dropUsed = new bool[dropPoints != null ? dropPoints.Length : 0];
             delivered = 0; targetIndex = -1; recoveries = 0;
             op = Op.None;
-            capsizeTimer = stuckTimer = idleTimer = 0f;
-            autoMoored = false;
+            capsizeTimer = stuckTimer = idleTimer = progressTimer = 0f;
+            autoMoored = false; hasSafe = false; unstucks = 0;
             Subscribe(true);
         }
 
@@ -194,6 +218,7 @@ namespace RescueFlood
             }
             if (marker == null) BuildMarker();
             marker.transform.position = MarkerPosition;
+            if (dockMarker != null) dockMarker.position = DockMarkerPosition;
             marker.SetActive(true);
         }
 
@@ -214,10 +239,28 @@ namespace RescueFlood
             ball.transform.SetParent(marker.transform, false);
             ball.transform.localScale = Vector3.one * 0.6f;
             markerBall = ball.transform;
+            // Yanaşma şamandırası: "bota al" menzilinin ölçüldüğü nokta (su üstünde küçük küre + suya inen direk); işaretin çocuğu.
+            var dock = new GameObject(DockMarkerName);
+            dock.transform.SetParent(marker.transform, false);
+            dockMarker = dock.transform;
+            var dockPole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            StripCollider(dockPole);
+            dockPole.name = "Direk";
+            dockPole.transform.SetParent(dockMarker, false);
+            dockPole.transform.localScale = new Vector3(0.05f, 0.6f, 0.05f);
+            dockPole.transform.localPosition = new Vector3(0f, -0.6f, 0f);
+            var dockSphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            StripCollider(dockSphere);
+            dockSphere.name = "Kure";
+            dockSphere.transform.SetParent(dockMarker, false);
+            dockSphere.transform.localScale = Vector3.one * 0.45f;
+            dockBall = dockSphere.transform;
             if (targetMarkerMaterial != null)
             {
                 pole.GetComponent<MeshRenderer>().sharedMaterial = targetMarkerMaterial;
                 ball.GetComponent<MeshRenderer>().sharedMaterial = targetMarkerMaterial;
+                dockPole.GetComponent<MeshRenderer>().sharedMaterial = targetMarkerMaterial;
+                dockSphere.GetComponent<MeshRenderer>().sharedMaterial = targetMarkerMaterial;
             }
         }
 
@@ -239,12 +282,25 @@ namespace RescueFlood
             if (g == null) return false;
             int remaining = RemainingAtSpot;
             if (remaining <= 0) return false;
-            if (HDist(boat.transform.position, g.center) > loadRange) return false;
+            if (HDist(boat.transform.position, g.dockPoint) > loadRange) return false;   // ölçüt yanaşma noktası (grup merkezi değil)
             if (boat.HorizontalSpeed > dockMaxSpeed) return false;
             int free = passengers.FreeSlots;
             if (free <= 0) return false;
             count = Mathf.Min(remaining, free);
             return true;
+        }
+
+        /// Bilgi ipucu (eylem değil): oyuncu botta, hedef grupta bekleyen ve botta boş yer var, "bota al" henüz açık değil.
+        /// Menzil dışında "Mavi şamandıraya yanaş (n m)", menzilde ama hızlıysa "Yavaşla…"; aksi halde "".
+        public string DockGuideHint()
+        {
+            if (boat == null || seat == null || passengers == null || !seat.PlayerAboard || op != Op.None || passengers.Busy) return "";
+            var g = TargetGroup;
+            if (g == null || RemainingAtSpot <= 0 || passengers.FreeSlots <= 0) return "";
+            float d = HDist(boat.transform.position, g.dockPoint);
+            if (d > dockGuideRange) return "";
+            if (d > loadRange) return HintDockPrefix + Mathf.CeilToInt(d - loadRange) + " m)";
+            return boat.HorizontalSpeed > dockMaxSpeed ? HintDockSlow : "";
         }
 
         public bool TryLoad()
@@ -341,7 +397,10 @@ namespace RescueFlood
         private void Update()
         {
             if (markerBall != null && marker != null && marker.activeSelf)
+            {
                 markerBall.localScale = Vector3.one * 0.6f * (1f + 0.22f * Mathf.Sin(Time.time * 5f));
+                if (dockBall != null) dockBall.localScale = Vector3.one * 0.45f * (1f + 0.22f * Mathf.Sin(Time.time * 5f + 1.6f));
+            }
             if (boat == null) return;
             if (!subscribed) Subscribe(true);
             if (op != Op.None && (passengers == null || !passengers.Busy)) FinishOp();
@@ -349,7 +408,7 @@ namespace RescueFlood
             bool aboard = seat != null && seat.PlayerAboard;
             bool free = boat.Mode != BoatMode.Moored || (autoMoored && aboard);   // Driven / Adrift (kendiliğinden demirli bot da sürüşte sayılır)
             if (op == Op.None && free) Guard();
-            else { capsizeTimer = 0f; stuckTimer = 0f; }
+            else { capsizeTimer = 0f; stuckTimer = 0f; progressTimer = 0f; }
             AutoMoor(aboard);
         }
 
@@ -359,7 +418,45 @@ namespace RescueFlood
             capsizeTimer = Vector3.Dot(boat.transform.up, Vector3.up) < capsizeUpDot ? capsizeTimer + Time.deltaTime : 0f;
             stuckTimer = Mathf.Abs(boat.Throttle) > 0.5f && boat.PropSubmersion <= 0f && boat.HorizontalSpeed < 0.3f ? stuckTimer + Time.deltaTime : 0f;
             bool outside = p.x < Valley.MinX + boundsMargin || p.x > Valley.MaxX - boundsMargin || p.z < Valley.MinZ + boundsMargin || p.z > Valley.MaxZ - boundsMargin;
-            if (outside || capsizeTimer >= capsizeSeconds || stuckTimer >= stuckSeconds) RecoverBoat();
+
+            // İlerleme ölçütlü sıkışma: gaz var ama bot yerinden oynamıyor ve dönmüyor (pervane suda olsa da). Yalnız gövde sığlığa / karaya
+            // değiyorken sayılır: derin suda bir yapıya yaslanıp gaz veren (yanaşan) oyuncu yerinden alınmaz.
+            float yaw = boat.transform.eulerAngles.y;
+            bool pushing = boat.Mode == BoatMode.Driven && Mathf.Abs(boat.Throttle) > 0.5f && seat != null && seat.HullInShallows;
+            if (!pushing || progressTimer <= 0f || HDist(p, progressAnchor) > noProgressRadius || Mathf.Abs(Mathf.DeltaAngle(yaw, progressYaw)) > noProgressYawDeg)
+            {
+                progressAnchor = p; progressYaw = yaw;
+                progressTimer = pushing ? Time.deltaTime : 0f;
+            }
+            else progressTimer += Time.deltaTime;
+
+            // Son iyi su konumu: hızla giderken, dik ve gövde altı derin.
+            if (boat.Mode == BoatMode.Driven && boat.HorizontalSpeed >= safeSpeed && Vector3.Dot(boat.transform.up, Vector3.up) > 0.9f &&
+                (!hasSafe || HDist(p, lastSafePos) > 1f) && boat.Water != null)
+            {
+                Vector3 f = boat.transform.forward; f.y = 0f; f.Normalize();
+                if (boat.Water.Depth(p.x, p.z) >= safeDepth && boat.Water.Depth(p.x + f.x * 2.3f, p.z + f.z * 2.3f) >= safeDepth &&
+                    boat.Water.Depth(p.x - f.x * 2.3f, p.z - f.z * 2.3f) >= safeDepth)
+                {
+                    lastSafePos = p; lastSafeYaw = yaw; hasSafe = true;
+                }
+            }
+
+            if (outside || capsizeTimer >= capsizeSeconds) RecoverBoat();
+            else if (stuckTimer >= stuckSeconds || progressTimer >= noProgressSeconds) UnstickBoat();
+        }
+
+        /// Sıkışan botu son iyi su konumuna (dik, hızsız) alır; kayıt yoksa ya da bot zaten oradaysa demire çeker.
+        public void UnstickBoat()
+        {
+            if (boat == null) return;
+            if (!hasSafe || HDist(boat.transform.position, lastSafePos) < 2f) { RecoverBoat(); return; }
+            boat.PlaceOnWater(lastSafePos, lastSafeYaw);
+            capsizeTimer = stuckTimer = idleTimer = progressTimer = 0f;
+            autoMoored = false;
+            hasSafe = false;   // aynı noktaya ikinci kez alınmaz: yeniden sıkışırsa demire çekilir
+            recoveries++; unstucks++;
+            GameNotice.Show(NoticeUnstuck);
         }
 
         /// Botu demire çeker (dik, hızsız). Oyuncu bottaysa bağlı kalır ve sürüş sürer; yolcular yuvada kalır.
@@ -369,7 +466,7 @@ namespace RescueFlood
             boat.PlaceOnWater(mooringPoint, mooringYawDeg);
             boat.MoorAt(mooringPoint, mooringYawDeg);
             if (seat != null && seat.PlayerAboard) boat.SetDriven();
-            capsizeTimer = stuckTimer = idleTimer = 0f;
+            capsizeTimer = stuckTimer = idleTimer = progressTimer = 0f;
             autoMoored = false;
             recoveries++;
             GameNotice.Show(NoticeRecovered);

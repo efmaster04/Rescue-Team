@@ -77,6 +77,7 @@ namespace RescueFlood
                     Current = FloodAction.Exit;
                     Hint = FloodRescueDirector.HintExit;
                 }
+                else if (director != null) Hint = director.DockGuideHint();   // bilgi: "Mavi şamandıraya yanaş (12 m)" / "Yavaşla"
 
                 if (!pressed) return;
                 switch (Current)
@@ -99,6 +100,10 @@ namespace RescueFlood
             Hint = FloodRescueDirector.HintBoard;
             if (pressed)
             {
+                // Bilinen sınır: PlayerInteraction.CurrentHint burada (−60) bir önceki karenin değeridir (PlayerInteraction ipucunu kendi
+                // Update'inde hesaplar; yan etkisiz bir sorgusu yok). Oyuncu aynı karede başka bir etkileşilebilirin menziline girip E'ye
+                // basarsa biniş öne geçer. Binişi LateUpdate'e ertelemek E'yi PlayerInputReader'a kaçırır (G3 kuralını bozar): Player
+                // tarafında açık bir "Refresh()" gerekir (N5 raporu: SÖZLEŞME ÖNERİSİ).
                 seat.TryBoard();
                 ConsumedFrame = Time.frameCount;
             }

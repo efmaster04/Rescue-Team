@@ -210,7 +210,7 @@ namespace RescueFlood
         /// Ölçüt: oturakta oturanın ayak ucu z ~1.03; pruva oturanının kalça arkası z ~1.13; pruvada ayak ucu z ~1.78 (iç genişlik ±0.46).
         public static readonly Vector3[] SlotLocal =
         {
-            new Vector3(-0.27f, DeckMidY, 0.45f), new Vector3(0.27f, DeckMidY, 0.45f),
+            new Vector3(-0.28f, DeckMidY, 0.45f), new Vector3(0.28f, DeckMidY, 0.45f),
             new Vector3(-0.28f, 0.19f, 1.30f), new Vector3(0.28f, 0.19f, 1.30f),
         };
         public static readonly float[] SlotYawDeg = { 0f, 0f, 0f, 0f };
