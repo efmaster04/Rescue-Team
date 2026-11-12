@@ -38,6 +38,9 @@ namespace RescueFlood
         IFloodWater water;
         float throttle, steer;
         bool firm;
+        Vector3 holdPoint;                     // HoldHere'in sıkı tutma noktası; demir noktası (mooringPoint) ondan ayrıdır
+        float holdYawDeg;
+        int drivenEnters;
         float submergedFraction, propSubmersion, lastTime;
         Vector3 lastThrustForce;
 
@@ -68,6 +71,11 @@ namespace RescueFlood
         public IFloodWater Water { get { if (water == null) water = new ValleyFloodWater(); return water; } }
         public float SubmergedFraction { get { return submergedFraction; } }
         public Vector3 LastThrustForce { get { return lastThrustForce; } }
+        /// HoldHere ile yazılan sıkı tutma noktası ve başlığı (MooringFirm iken yay buna çeker; MooringPoint değişmez).
+        public Vector3 HoldPoint { get { return holdPoint; } }
+        public float HoldYawDeg { get { return holdYawDeg; } }
+        /// Driven dışındaki bir moddan Driven'a geçiş sayısı (ölçüm sayacı; serileşmez).
+        public int DrivenEnters { get { return drivenEnters; } }
 
         public float Payload
         {
@@ -153,21 +161,35 @@ namespace RescueFlood
             steer = float.IsNaN(s) ? 0f : Mathf.Clamp(s, -1f, 1f);
         }
 
-        public void SetDriven() { mode = BoatMode.Driven; firm = false; }
+        public void SetDriven()
+        {
+            if (mode != BoatMode.Driven) drivenEnters++;
+            mode = BoatMode.Driven; firm = false;
+        }
 
         public void SetAdrift() { mode = BoatMode.Adrift; firm = false; throttle = 0f; steer = 0f; }
 
-        public void MoorHere() { MoorAtCurrent(false); }
+        /// Demir noktasını şu anki konuma taşır (yumuşak demir).
+        public void MoorHere()
+        {
+            mooringPoint = CurrentPosition(out Quaternion r);
+            mooringYawDeg = Heading(r);
+            mode = BoatMode.Moored; firm = false; throttle = 0f; steer = 0f;
+        }
 
-        public void HoldHere() { MoorAtCurrent(true); }
+        /// Şu anki konumda sıkı tutar; gerçek demir (MooringPoint/MooringYawDeg) DEĞİŞMEZ, ayrı tutma noktası kullanılır.
+        public void HoldHere()
+        {
+            holdPoint = CurrentPosition(out Quaternion r);
+            holdYawDeg = Heading(r);
+            mode = BoatMode.Moored; firm = true; throttle = 0f; steer = 0f;
+        }
 
-        void MoorAtCurrent(bool hold)
+        Vector3 CurrentPosition(out Quaternion rot)
         {
             Vector3 p = Body != null ? rb.position : transform.position;
-            Quaternion r = rb != null ? rb.rotation : transform.rotation;
-            mooringPoint = p;
-            mooringYawDeg = Heading(r);
-            mode = BoatMode.Moored; firm = hold; throttle = 0f; steer = 0f;
+            rot = rb != null ? rb.rotation : transform.rotation;
+            return p;
         }
 
         public void MoorAt(Vector3 worldPoint, float yawDeg)
@@ -263,18 +285,20 @@ namespace RescueFlood
             }
             else { throttle = 0f; steer = 0f; }
 
-            // 4) demir (yalnız Moored): kuvveti sınırlı yay + sönüm, başlık yayı
+            // 4) demir (yalnız Moored): kuvveti sınırlı yay + sönüm, başlık yayı; sıkı tutmada hedef tutma noktasıdır
             if (mode == BoatMode.Moored && dynamic)
             {
                 float ks = firm ? holdStiffness : mooringStiffness, cs = firm ? holdDamping : mooringDamping;
                 float ky = firm ? holdYawStiffness : mooringYawStiffness, cy = firm ? holdYawDamping : mooringYawDamping;
                 float fmax = firm ? holdMaxForce : mooringMaxForce;
+                Vector3 target = firm ? holdPoint : mooringPoint;
+                float targetYaw = firm ? holdYawDeg : mooringYawDeg;
                 Vector3 v = rb.linearVelocity;
-                Vector3 F = new Vector3(-ks * (pos.x - mooringPoint.x) - cs * v.x, 0f, -ks * (pos.z - mooringPoint.z) - cs * v.z);
+                Vector3 F = new Vector3(-ks * (pos.x - target.x) - cs * v.x, 0f, -ks * (pos.z - target.z) - cs * v.z);
                 float mag = F.magnitude;
                 if (mag > fmax) F *= fmax / mag;
                 rb.AddForce(F, ForceMode.Force);
-                float dyaw = Mathf.DeltaAngle(mooringYawDeg, Heading(rot)) * Mathf.Deg2Rad;
+                float dyaw = Mathf.DeltaAngle(targetYaw, Heading(rot)) * Mathf.Deg2Rad;
                 rb.AddTorque(Vector3.up * (-ky * dyaw - cy * rb.angularVelocity.y), ForceMode.Force);
             }
         }

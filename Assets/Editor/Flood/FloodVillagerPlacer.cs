@@ -13,7 +13,8 @@ using UnityEngine.SceneManagement;
 public static class FloodVillagerPlacer
 {
     public struct FriendPerson { public Vector3 position; public float yawDeg; public int group; public string loc; public string name; }
-    public sealed class Spot { public Vector3 position; public float yawDeg; }
+    /// yawDeg: kurtarılacakta grubun yanaşma noktasına, dekorda demire (suya/iskeleye) dönük; clearance: StructureClearance (m).
+    public sealed class Spot { public Vector3 position; public float yawDeg; public float clearance; }
     public sealed class Candidate
     {
         public int key; public string loc; public string spotLabel;            // loc "Roof"|"Balcony"; spotLabel "Çatı"|"Balkon"
@@ -24,7 +25,8 @@ public static class FloodVillagerPlacer
         public bool visibleFromShore; public Vector3 seenFrom; public string why;
         public int Capacity { get { return Mathf.Min(spots.Count, FloodSliceLayout.GroupSizeMax); } }
         // tablo için ara sayılar (sözleşme dışı)
-        public int groundedCount;                                              // GroundSpot'tan geçen nokta
+        public int groundedCount;                                              // GroundSpot'tan ve yapı açıklığından geçen nokta
+        public int clearanceDropped;                                           // yapı açıklığı < StructureClearanceMin yüzünden düşen nokta
     }
     public sealed class PlannedGroup
     {
@@ -50,6 +52,12 @@ public static class FloodVillagerPlacer
     private static readonly float[] DockRadii = { 6f, 7f, 8f, 9f, 10f };
     private const float DockAngleStepDeg = 15f;
     private static readonly int[] GroupCountOrder = { 7, 6, 8, 9, 10 };
+    /// Köylü kökü ile en yakın statik collider (korkuluk, sütun, duvar) arasındaki en küçük yatay açıklık (m).
+    public const float StructureClearanceMin = 0.30f;
+    /// Açıklık ölçümünün düşey bandı (köke göre m): ayak altındaki zemin/çatı yüzeyi bandın altında kalır.
+    public const float ClearanceBandLow = 0.30f, ClearanceBandHigh = 1.90f;
+    private const float ClearanceMax = 0.80f;
+    private const string ClearanceDropReason = "yapıya < 0.30 m";
 
     // Kuru ızgara (Valley analitik: her makinede ve her çağrıda aynı). Yalnız editör önbelleği.
     private static List<Vector3> dryGrid;
@@ -152,6 +160,43 @@ public static class FloodVillagerPlacer
     }
 
     private static float HDist(Vector3 a, Vector3 b) { float dx = a.x - b.x, dz = a.z - b.z; return Mathf.Sqrt(dx * dx + dz * dz); }
+
+    /// Statik collider: tetikleyici değil, Rigidbody'ye bağlı değil, köylü / oyuncu / arkadaşın figürleri altında değil.
+    public static bool IsStaticObstacle(Collider c)
+    {
+        if (c == null || c.isTrigger || c.attachedRigidbody != null) return false;
+        if (c.GetComponentInParent<FloodVillager>(true) != null || c.GetComponentInParent<ThirdPersonPlayer>(true) != null || c.GetComponentInParent<PeopleAnimator>(true) != null) return false;
+        return true;
+    }
+
+    /// Kök ekseni çevresinde r yarıçaplı düşey kapsül (kökün ClearanceBandLow..ClearanceBandHigh üstü) bir statik collider'a değiyor mu.
+    public static bool ObstacleWithin(Vector3 root, float r)
+    {
+        r = Mathf.Max(r, 1e-3f);
+        foreach (var c in Physics.OverlapCapsule(root + Vector3.up * (ClearanceBandLow + r), root + Vector3.up * (ClearanceBandHigh - r), r, ~0, QueryTriggerInteraction.Ignore))
+            if (IsStaticObstacle(c)) return true;
+        return false;
+    }
+
+    /// Kökten en yakın statik collider'a yatay açıklık (m; bant içinde, ikiye bölmeyle ±1 mm). Hiçbir şey yoksa ClearanceMax (0.80).
+    public static float StructureClearance(Vector3 root)
+    {
+        if (!ObstacleWithin(root, ClearanceMax)) return ClearanceMax;
+        float lo = 0f, hi = ClearanceMax;
+        while (hi - lo > 1e-3f)
+        {
+            float mid = 0.5f * (lo + hi);
+            if (ObstacleWithin(root, mid)) hi = mid; else lo = mid;
+        }
+        return lo;
+    }
+
+    /// from'dan to'ya yatay yön (derece, dünya y; +z = 0).
+    public static float YawTo(Vector3 from, Vector3 to)
+    {
+        float dx = to.x - from.x, dz = to.z - from.z;
+        return dx * dx + dz * dz < 1e-8f ? 0f : Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+    }
 
     // ------------------------------------------------------------------ yanaşma
 
@@ -300,7 +345,10 @@ public static class FloodVillagerPlacer
             var dropped = new Dictionary<string, int>();
             foreach (var m in members)
             {
-                if (GroundSpot(m.position, out Vector3 g, out string gw)) grounded.Add(new Spot { position = g, yawDeg = m.yawDeg });
+                // zemin + kapsül (GroundSpot), sonra korkuluk/sütun/duvar açıklığı ≥ StructureClearanceMin
+                bool okSpot = GroundSpot(m.position, out Vector3 g, out string gw);
+                if (okSpot && ObstacleWithin(g, StructureClearanceMin)) { okSpot = false; gw = ClearanceDropReason; c.clearanceDropped++; }
+                if (okSpot) grounded.Add(new Spot { position = g, yawDeg = m.yawDeg, clearance = StructureClearance(g) });
                 else dropped[gw] = (dropped.TryGetValue(gw, out int n) ? n : 0) + 1;
             }
             c.groundedCount = grounded.Count;
@@ -334,6 +382,8 @@ public static class FloodVillagerPlacer
                 foreach (var a in c.spots) if (HDist(a.position, s.position) < FloodSliceLayout.SpotMinSpacing) { tooClose = true; break; }
                 if (!tooClose) c.spots.Add(s);
             }
+            // her köylü kendi grubunun yanaşma noktasına (bota/suya) dönük; yanaşma yoksa arkadaşın figür yönü kalır (grup zaten uygun değil)
+            if (c.hasDock) foreach (var s in c.spots) s.yawDeg = YawTo(s.position, c.dock);
             if (c.spots.Count < grounded.Count) reasons.Add("aralık ayıklaması " + grounded.Count + " → " + c.spots.Count);
             if (c.spots.Count < FloodSliceLayout.GroupSizeMin) reasons.Insert(0, "aralık sonrası nokta < " + FloodSliceLayout.GroupSizeMin);
 
@@ -463,6 +513,7 @@ public static class FloodVillagerPlacer
             padPeople++;
             string why = null;
             if (!GroundSpot(p.position, out Vector3 g, out string gw)) why = "zemin: " + gw;
+            else if (ObstacleWithin(g, StructureClearanceMin)) why = ClearanceDropReason;
             else if (HDist(g, desk) < 2.5f) why = "masaya < 2.5";
             else if (HDist(g, spawn) < 2.5f) why = "doğmaya < 2.5";
             else if (HDist(g, boardingSpot) < 2.5f) why = "binişe < 2.5";
@@ -471,7 +522,7 @@ public static class FloodVillagerPlacer
                 for (int i = 0; i < FloodSliceLayout.DropPointCount; i++)
                     if (HDist(g, FloodSliceLayout.DropPointBase(i)) < 1.5f) { why = "indirme noktasına < 1.5"; break; }
             if (why != null) { decorDrop[why] = (decorDrop.TryGetValue(why, out int n) ? n : 0) + 1; continue; }
-            decorCand.Add(new Spot { position = g, yawDeg = p.yawDeg });
+            decorCand.Add(new Spot { position = g, yawDeg = YawTo(g, mooring), clearance = StructureClearance(g) });   // suya / iskeleye (demire) dönük
         }
         int spacingDrop = 0;
         foreach (var s in decorCand.Select((s, i) => new { s, i }).OrderBy(a => HDist(a.s.position, desk)).ThenBy(a => a.i).Select(a => a.s))
@@ -517,18 +568,23 @@ public static class FloodVillagerPlacer
         sb.AppendLine("Seçim: G = " + G + (strict ? "" : " (KURAL DIŞI: en yakın uygulanabilir plan)") + ", V (görünür kotası) = " + V + ", görünür seçilen = " + plan.visibleGroups +
                       ", Σ kapasite = " + sumCap + ", Σ kişi = " + placed + " / " + FloodSliceLayout.RescuePeople + " → " + (plan.ok ? "PLAN OK" : "PLAN TUTMADI: " + plan.failReason));
         sb.AppendLine("Grup tablosu (kurtarma sırası = demire uzaklık artan):");
-        sb.AppendLine("  sıra | key | yer    | k | demire m (yön) | yanaşma noktası (x, y, z) / yaw | merkez (x, y, z) | yanaşma-merkez m | görünür | varyantlar");
+        sb.AppendLine("  sıra | key | yer    | k | demire m (yön) | yanaşma noktası (x, y, z) / yaw | merkez (x, y, z) | yanaşma-merkez m | görünür | yapı açıklığı m (kişi başı) | varyantlar");
         for (int i = 0; i < plan.groups.Count; i++)
         {
             var pg = plan.groups[i]; var c = pg.source;
             sb.AppendLine("  " + (i + 1).ToString(Inv).PadLeft(4) + " | " + c.key.ToString(Inv).PadLeft(3) + " | " + c.spotLabel.PadRight(6) + " | " + pg.spots.Count + " | " +
                 (c.dockDistance.ToString("F0", Inv) + " " + Compass(mooring, c.dock)).PadLeft(14) + " | " + V3(c.dock) + " / " + c.dockYawDeg.ToString("F0", Inv) + "° | " + V3(c.center) + " | " +
-                HDist(c.dock, c.center).ToString("F1", Inv) + " | " + (c.visibleFromShore ? "evet" : "hayır") + " | " + string.Join(", ", pg.variants));
+                HDist(c.dock, c.center).ToString("F1", Inv) + " | " + (c.visibleFromShore ? "evet" : "hayır") + " | " + string.Join("/", pg.spots.Select(s => s.clearance.ToString("F2", Inv))) + " | " + string.Join(", ", pg.variants));
         }
+        int clearDropped = plan.candidates.Sum(c => c.clearanceDropped);
+        sb.AppendLine("Yapı açıklığı (kök ekseni çevresinde " + ClearanceBandLow.ToString("F2", Inv) + ".." + ClearanceBandHigh.ToString("F2", Inv) + " m bandında en yakın statik collider ≥ " + StructureClearanceMin.ToString("F2", Inv) +
+                      " m): adaylarda düşen nokta " + clearDropped + " (" + string.Join(", ", plan.candidates.Where(c => c.clearanceDropped > 0).Select(c => "key " + c.key + " ×" + c.clearanceDropped)) + ")" +
+                      (plan.groups.Count > 0 ? ", yerleşen en küçük " + plan.groups.SelectMany(g => g.spots).Min(s => s.clearance).ToString("F2", Inv) + " m" : "") +
+                      (plan.decor.Count > 0 ? ", dekor en küçük " + plan.decor.Min(s => s.clearance).ToString("F2", Inv) + " m" : ""));
         sb.AppendLine("Dekor (Pad): arkadaşın Pad noktası " + padPeople + ", koşulları geçen " + decorCand.Count + ", aralıkla elenen " + spacingDrop + ", seçilen " + plan.decor.Count +
                       (decorDrop.Count > 0 ? " | elenenler: " + string.Join(", ", decorDrop.OrderBy(d => d.Key, System.StringComparer.Ordinal).Select(d => d.Key + " ×" + d.Value)) : ""));
         for (int i = 0; i < plan.decor.Count; i++)
-            sb.AppendLine("  dekor " + (i + 1) + ": " + V3(plan.decor[i].position) + " yaw " + plan.decor[i].yawDeg.ToString("F0", Inv) + "° masaya " + HDist(plan.decor[i].position, desk).ToString("F1", Inv) + " m — " + plan.decorVariants[i]);
+            sb.AppendLine("  dekor " + (i + 1) + ": " + V3(plan.decor[i].position) + " yaw " + plan.decor[i].yawDeg.ToString("F0", Inv) + "° masaya " + HDist(plan.decor[i].position, desk).ToString("F1", Inv) + " m, yapı açıklığı " + plan.decor[i].clearance.ToString("F2", Inv) + " m — " + plan.decorVariants[i]);
         foreach (string w in warnings) sb.AppendLine(w);
         if (!plan.ok)
         {
