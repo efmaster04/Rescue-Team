@@ -158,11 +158,12 @@ public static class FloodSliceInstaller
             else ungrounded++;
             var t = new GameObject("Indirme_" + i.ToString("D2", Inv)).transform;
             t.SetParent(dropRoot.transform, false);
-            t.SetPositionAndRotation(p, Quaternion.Euler(0f, 90f, 0f));
+            // indirilen kişi suya / iskeleye (demire) dönük durur (kök indirme noktasının dönüşünü alır)
+            t.SetPositionAndRotation(p, Quaternion.Euler(0f, FloodVillagerPlacer.YawTo(p, mooring), 0f));
             drops[i] = t;
         }
         sb.AppendLine("İndirme noktaları: " + drops.Length + " (x " + F1(drops.Min(d => d.position.x)) + ".." + F1(drops.Max(d => d.position.x)) + ", z " + F1(drops.Min(d => d.position.z)) + ".." + F1(drops.Max(d => d.position.z)) +
-                      "), kaydırılan " + shifted + (shiftNotes.Count > 0 ? " [" + string.Join("; ", shiftNotes) + "]" : "") + ", zemine oturtma en büyük |Δy| " + F3(maxGroundDy) + " m" +
+                      "), yön demire (iskeleye) dönük: yaw " + F0(drops.Min(d => d.eulerAngles.y)) + ".." + F0(drops.Max(d => d.eulerAngles.y)) + "°, kaydırılan " + shifted + (shiftNotes.Count > 0 ? " [" + string.Join("; ", shiftNotes) + "]" : "") + ", zemine oturtma en büyük |Δy| " + F3(maxGroundDy) + " m" +
                       (ungrounded > 0 ? ", altında Arazi collider'ı bulunamayan " + ungrounded + " (analitik y)" : ""));
         if (shiftFailed > 0) warnings.Add("UYARI " + shiftFailed + " indirme noktası 3 kaydırmadan sonra da bir dekor köylüye < " + F1(FloodSliceLayout.DecorMinSpacing) + " m");
 

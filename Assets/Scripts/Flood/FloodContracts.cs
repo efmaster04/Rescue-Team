@@ -64,6 +64,7 @@ namespace RescueFlood
         /// Şu anki yatay konum ve başlıkta YUMUŞAK demir (bekleme). Gaz/dümen 0.
         void MoorHere();
         /// Şu anki yatay konum ve başlıkta SIKI tutma (yükleme/indirme; 2.6 m/s yan akıntıda <= 1 m). Gaz/dümen 0. Mode = Moored, MooringFirm = true.
+        /// Ayrı bir tutma noktası kullanır: MooringPoint / MooringYawDeg (gerçek demir) DEĞİŞMEZ.
         void HoldHere();
         /// Verilen noktada yumuşak demir; uzaktaysa kuvvet sınırlı yayla kayarak gelir (ışınlama yok).
         void MoorAt(Vector3 worldPoint, float yawDeg);

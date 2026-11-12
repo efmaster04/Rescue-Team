@@ -22,7 +22,7 @@ namespace RescueFlood
         public float capsizeUpDot = 0.3f, capsizeSeconds = 3f, stuckSeconds = 4f, boundsMargin = 30f;
         [Tooltip("Oyuncu koltukta, gaz/dümen ~0 ve bot demire bu kadar yakınken (m) autoMoorDelay sn sonra bot kendiliğinden demirlenir; girdi gelince yeniden sürülür.")]
         public float autoMoorRange = 6f;
-        public float autoMoorDelay = 1.5f, autoMoorInputEps = 0.05f;
+        public float autoMoorDelay = 1.5f;
         public float markerHeight = 3.0f;
 
         public const string HintBoard = "E: Bota bin";
@@ -49,7 +49,7 @@ namespace RescueFlood
         private int delivered, targetIndex = -1, recoveries;
         private Op op;
         private float capsizeTimer, stuckTimer, idleTimer;
-        private bool autoMoored, probing, subscribed;
+        private bool autoMoored, subscribed;
         private GameObject marker;
         private Transform markerBall;
 
@@ -142,7 +142,7 @@ namespace RescueFlood
             delivered = 0; targetIndex = -1; recoveries = 0;
             op = Op.None;
             capsizeTimer = stuckTimer = idleTimer = 0f;
-            autoMoored = probing = false;
+            autoMoored = false;
             Subscribe(true);
         }
 
@@ -326,14 +326,13 @@ namespace RescueFlood
             if (gi == targetIndex) SelectNextTarget();
         }
 
-        // Aktarım bitti: HoldHere botun demir noktasını bulunduğu yere taşımıştı (koltuğun iniş kuralı boat.MooringPoint'e bakar);
-        // gerçek demir geri yazılır, oyuncu bottaysa yeniden sürüş.
+        // Aktarım bitti: sıkı tutma bırakılır (HoldHere gerçek demire dokunmaz). Oyuncu bottaysa sürüş, değilse demire yumuşak bağlama.
         private void FinishOp()
         {
             op = Op.None;
             if (boat == null) return;
-            boat.MoorAt(mooringPoint, mooringYawDeg);
             if (seat != null && seat.PlayerAboard) boat.SetDriven();
+            else boat.MoorAt(boat.MooringPoint, boat.MooringYawDeg);
             idleTimer = 0f; autoMoored = false;
         }
 
@@ -371,31 +370,30 @@ namespace RescueFlood
             boat.MoorAt(mooringPoint, mooringYawDeg);
             if (seat != null && seat.PlayerAboard) boat.SetDriven();
             capsizeTimer = stuckTimer = idleTimer = 0f;
-            autoMoored = probing = false;
+            autoMoored = false;
             recoveries++;
             GameNotice.Show(NoticeRecovered);
         }
 
         // Demir yakınında girdisiz bekleyen bot Driven modunda akıntıyla süzülür ve iniş (demire ≤ 5 m) kapanırdı: kısa gecikmeyle
-        // kendiliğinden demire bağlanır. Girdi sezimi: bağlıyken her kare koltuktan (−30) önce Driven'a alınır; koltuk gaz/dümeni yazar;
-        // LateUpdate'te girdi yoksa yeniden demire bağlanır (fizik adımı hep LateUpdate'in bıraktığı modu görür).
+        // kendiliğinden demire bağlanır. Girdi koltuktan okunur (seat.HasInput, bot modundan bağımsız): girdi gelince aynı karede,
+        // koltuk (−30) gaz/dümeni yazmadan önce Driven'a dönülür; girdi yokken bot demirde kalır (kare içinde mod değişmez).
         private void AutoMoor(bool aboard)
         {
-            probing = false;
             if (!aboard || op != Op.None || (passengers != null && passengers.Busy))
             {
                 idleTimer = 0f; autoMoored = false;
                 return;
             }
+            bool input = seat.HasInput;
             if (autoMoored)
             {
-                if (boat.Mode != BoatMode.Moored) { autoMoored = false; idleTimer = 0f; return; }
-                boat.SetDriven();
-                probing = true;
+                // başka bir komut modu değiştirdiyse (sürüş, sıkı tutma, sürüklenme) bağ çözülmüş sayılır
+                if (boat.Mode != BoatMode.Moored || boat.MooringFirm) { autoMoored = false; idleTimer = 0f; return; }
+                if (input) { boat.SetDriven(); autoMoored = false; idleTimer = 0f; }
                 return;
             }
-            bool idle = boat.Mode == BoatMode.Driven && Mathf.Abs(boat.Throttle) <= autoMoorInputEps && Mathf.Abs(boat.Steer) <= autoMoorInputEps &&
-                        HDist(boat.transform.position, mooringPoint) <= autoMoorRange;
+            bool idle = boat.Mode == BoatMode.Driven && !input && HDist(boat.transform.position, mooringPoint) <= autoMoorRange;
             idleTimer = idle ? idleTimer + Time.deltaTime : 0f;
             if (idle && idleTimer >= autoMoorDelay)
             {
@@ -403,19 +401,6 @@ namespace RescueFlood
                 autoMoored = true;
                 idleTimer = 0f;
             }
-        }
-
-        private void LateUpdate()
-        {
-            if (!probing || boat == null) return;
-            probing = false;
-            if (boat.Mode != BoatMode.Driven) { autoMoored = false; return; }   // bu karede başka bir komut modu değiştirdi
-            if (Mathf.Abs(boat.Throttle) > autoMoorInputEps || Mathf.Abs(boat.Steer) > autoMoorInputEps)
-            {
-                autoMoored = false; idleTimer = 0f;                             // girdi geldi: sürüş
-                return;
-            }
-            boat.MoorAt(mooringPoint, mooringYawDeg);
         }
     }
 }

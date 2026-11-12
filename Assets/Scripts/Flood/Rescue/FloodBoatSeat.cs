@@ -17,6 +17,8 @@ namespace RescueFlood
         public Transform boardingSpot;
         public float boardRange = 2.5f, boardFacingDeg = 75f, exitMaxSpeed = 0.5f, exitNearMooring = 5f, lockoutSeconds = 0.4f, driverMass = 80f;
         public float driveCameraDistance = 7f, driveCameraPivotHeight = 1.6f;
+        [Tooltip("HasInput eşiği: |gaz| ya da |dümen| bundan büyükse sürücü girdi veriyor sayılır.")]
+        public float inputEps = 0.05f;
 
         public const string NoticeBoarded = "Bota bindin: W/S gaz-geri, A/D dümen, V görünüm. Kıyıda dururken E ile in.";
         public const string NoticeMoving = "Bot durmadan inilmez";
@@ -190,17 +192,38 @@ namespace RescueFlood
         }
 
         // ---- sürüş ----
-        private void Update()
+
+        /// Oyuncu koltukta ve gaz ya da dümen girdisi eşik (inputEps) üstünde. Bot modundan bağımsız, o anki girdiden okunur
+        /// (koltuğun Update'inden önce çalışan yönetici de aynı karenin girdisini görür).
+        public bool HasInput
         {
-            if (!PlayerAboard || boat == null) return;
-            float throttle = 0f, steer = 0f;
-            Vector2 look = Vector2.zero;
-            bool view = false;
+            get
+            {
+                if (!PlayerAboard) return false;
+                ReadDrive(out float throttle, out float steer);
+                return Mathf.Abs(throttle) > inputEps || Mathf.Abs(steer) > inputEps;
+            }
+        }
+
+        private void ReadDrive(out float throttle, out float steer)
+        {
+            throttle = 0f; steer = 0f;
             if (testInput) { throttle = testThrottle; steer = testSteer; }
-            else if (moveAction != null)
+            else if (moveAction != null && moveAction.enabled)
             {
                 Vector2 m = moveAction.ReadValue<Vector2>();
                 throttle = m.y; steer = m.x;
+            }
+        }
+
+        private void Update()
+        {
+            if (!PlayerAboard || boat == null) return;
+            ReadDrive(out float throttle, out float steer);
+            Vector2 look = Vector2.zero;
+            bool view = false;
+            if (!testInput && moveAction != null)
+            {
                 look = lookAction.ReadValue<Vector2>();
                 view = viewAction.WasPressedThisFrame();
             }

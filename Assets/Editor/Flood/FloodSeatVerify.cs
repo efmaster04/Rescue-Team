@@ -31,6 +31,9 @@ public static class FloodSeatVerify
         "Assets/Scripts/Flood/Rescue/FloodBoatSeat.cs", "Assets/Scripts/Flood/Rescue/FloodBoatSeat.cs.meta",
         "Assets/Editor/Flood/FloodVillagerPlacer.cs", "Assets/Editor/Flood/FloodVillagerPlacer.cs.meta",
         "Assets/Editor/Flood/FloodSeatVerify.cs", "Assets/Editor/Flood/FloodSeatVerify.cs.meta",
+        // cila paketi: aynı işin diğer sahip dosyaları
+        "Assets/Scripts/Flood/FloodContracts.cs", "Assets/Scripts/Flood/Boat/FloodBoat.cs", "Assets/Scripts/Flood/Rescue/FloodRescueDirector.cs",
+        "Assets/Editor/Flood/FloodSliceInstaller.cs", "Assets/Editor/Flood/FloodBoatVerify.cs", "Assets/Editor/Flood/FloodRescueVerify.cs",
     };
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -303,9 +306,77 @@ public static class FloodSeatVerify
             plan.decor.Count + " dekor, en büyük Depth " + Fm(decorMaxDepth) + ", masa/doğma/binişe en yakın " + Fm(decorMinKey) + " m, indirme noktasına en yakın " + Fm(decorMinDrop) + " m");
         if (plan.decor.Count < FloodSliceLayout.DecorPeopleMin) Warn("P8 dekor köylü " + plan.decor.Count + " < " + FloodSliceLayout.DecorPeopleMin, "Pad noktaları koşulları geçemedi (plan raporunda elenenler)");
         Check("P8 plan iki kez çağrılınca aynı (nokta ≤ 1e-4, varyantlar aynı)", SamePlan(plan, plan2, out string diff), diff);
+
+        // P9 yön: kurtarılacak her köylü kendi grubunun yanaşma noktasına, dekor demire (suya/iskeleye) dönük
+        float maxFace = 0f, maxDecorFace = 0f; string worstFace = "-";
+        for (int gi = 0; gi < plan.groups.Count; gi++)
+            foreach (var s in plan.groups[gi].spots)
+            {
+                float a = FacingError(s.position, s.yawDeg, plan.groups[gi].source.dock);
+                if (a > maxFace) { maxFace = a; worstFace = "sıra " + (gi + 1) + " key " + plan.groups[gi].source.key; }
+            }
+        foreach (var s in plan.decor) maxDecorFace = Mathf.Max(maxDecorFace, FacingError(s.position, s.yawDeg, mooring));
+        Check("P9 her kurtarılacak köylünün ileri yönü ile grubun yanaşma noktasına yatay yön arası ≤ 20°; dekor demire ≤ 20°", plan.groups.Count > 0 && maxFace <= 20f && maxDecorFace <= 20f,
+            "en büyük açı " + F2(maxFace) + "° (" + worstFace + "), dekor en büyük " + F2(maxDecorFace) + "°");
+
+        // P10 yapı açıklığı: kök ekseninden en yakın statik collider'a yatay ≥ 0.30 m (yerleşimin kapsül ölçümü + bağımsız yatay ışın ölçümü)
+        float minPlaced = float.PositiveInfinity, minRay = float.PositiveInfinity; string worstClear = "-"; int badClear = 0, nClear = 0;
+        var perGroup = new List<string>();
+        for (int gi = 0; gi < plan.groups.Count; gi++)
+        {
+            var vals = new List<string>();
+            foreach (var s in plan.groups[gi].spots)
+            {
+                nClear++;
+                float cl = FloodVillagerPlacer.StructureClearance(s.position), rc = RayClearance(s.position);
+                vals.Add(F2(Mathf.Min(cl, rc)));
+                if (Mathf.Min(cl, rc) < minPlaced) { minPlaced = Mathf.Min(cl, rc); worstClear = "sıra " + (gi + 1) + " key " + plan.groups[gi].source.key; }
+                minRay = Mathf.Min(minRay, rc);
+                if (cl < FloodVillagerPlacer.StructureClearanceMin || rc < FloodVillagerPlacer.StructureClearanceMin) badClear++;
+            }
+            perGroup.Add((gi + 1) + "/key" + plan.groups[gi].source.key + ": " + string.Join(" ", vals));
+        }
+        float minDecorClear = float.PositiveInfinity;
+        foreach (var s in plan.decor)
+        {
+            nClear++;
+            float cl = Mathf.Min(FloodVillagerPlacer.StructureClearance(s.position), RayClearance(s.position));
+            minDecorClear = Mathf.Min(minDecorClear, cl);
+            if (cl < FloodVillagerPlacer.StructureClearanceMin) badClear++;
+        }
+        Check("P10 her köylü (kurtarılacak + dekor): kökten en yakın statik collider'a yatay açıklık ≥ 0.30 m (kapsül ve ışın ölçümü)", nClear > 0 && badClear == 0,
+            nClear + " nokta, tutmayan " + badClear + ", kurtarılacak en küçük " + Fm(minPlaced) + " m (" + worstClear + "; ışınla en küçük " + Fm(minRay) + "), dekor en küçük " + Fm(minDecorClear) + " m | " + string.Join("; ", perGroup));
         bool friendActiveAfter = friendRoot != null && friendRoot.activeSelf;
         Check("P8 sahne değişmedi (isDirty false), arkadaşın figür kökü etkinliği değişmedi", !scene.isDirty && !dirtyBefore && friendRoot != null && friendActiveBefore == friendActiveAfter,
             "isDirty " + scene.isDirty + ", figür kökü " + (friendRoot != null ? "'" + friendRoot.name + "' " + (friendActiveBefore ? "açık" : "kapalı") + " → " + (friendActiveAfter ? "açık" : "kapalı") : "yok"));
+    }
+
+    /// yawDeg yönü ile p'den target'a yatay yön arası açı (derece).
+    private static float FacingError(Vector3 p, float yawDeg, Vector3 target)
+    {
+        Vector3 to = target - p; to.y = 0f;
+        if (to.sqrMagnitude < 1e-8f) return 0f;
+        return Vector3.Angle(Quaternion.Euler(0f, yawDeg, 0f) * Vector3.forward, to);
+    }
+
+    /// Bağımsız açıklık ölçümü: kök ekseninden 0.60..1.90 m yükseklikte (0.1 m adım; diz-baş arası, kol hizası dahil) 36 yöne 1 m yatay ışın;
+    /// statik collider'a en kısa isabet. Eksen (0.30..1.90 m) bir collider'ın içindeyse 0.
+    private static float RayClearance(Vector3 root)
+    {
+        float best = 1f;
+        foreach (var c in Physics.OverlapCapsule(root + Vector3.up * 0.30f, root + Vector3.up * 1.90f, 0.01f, ~0, QueryTriggerInteraction.Ignore))
+            if (FloodVillagerPlacer.IsStaticObstacle(c)) return 0f;
+        for (int h = 0; h <= 13; h++)
+        {
+            Vector3 o = root + Vector3.up * (0.60f + 0.1f * h);
+            for (int a = 0; a < 36; a++)
+            {
+                float th = a * 10f * Mathf.Deg2Rad;
+                foreach (var hit in Physics.RaycastAll(o, new Vector3(Mathf.Sin(th), 0f, Mathf.Cos(th)), 1f, ~0, QueryTriggerInteraction.Ignore))
+                    if (hit.distance < best && FloodVillagerPlacer.IsStaticObstacle(hit.collider)) best = hit.distance;
+            }
+        }
+        return best;
     }
 
     private static bool SamePlan(FloodVillagerPlacer.Plan a, FloodVillagerPlacer.Plan b, out string diff)
@@ -557,6 +628,20 @@ public static class FloodSeatVerify
         Check("Z4 SetTestInput(true, 1, 0) 5 sn → yatay hız ≥ 4 m/s; oyuncu bağlı; WaterRespawns değişmedi",
             speed >= 4f && player.transform.parent == boat.DriverSeat && player.transform.localPosition.magnitude <= 0.01f && mission.WaterRespawns == water0 && boat.Throttle > 0.99f,
             "hız " + F2(speed) + " m/s, gaz " + F2(boat.Throttle) + ", yol " + F1(HDist(boat.transform.position, mooring)) + " m, kök yerel sapma " + F4(player.transform.localPosition.magnitude) + ", su " + mission.WaterRespawns);
+        // ---- Z4b: HasInput (gaz ya da dümen eşik üstünde; bot modundan bağımsız) ----
+        {
+            bool hiGas = seat.HasInput;
+            seat.SetTestInput(true, 0f, -0.5f); bool hiSteer = seat.HasInput;
+            seat.SetTestInput(true, 0.03f, -0.03f); bool hiSmall = seat.HasInput;
+            seat.SetTestInput(true, 0f, 0f); bool hiZero = seat.HasInput;
+            boat.MoorAt(boat.MooringPoint, boat.MooringYawDeg);
+            seat.SetTestInput(true, 1f, 0f); bool hiMoored = seat.HasInput;
+            boat.SetDriven();
+            Check("Z4b HasInput: gaz 1 → true, dümen −0.5 → true, ±0.03 (eşik " + F2(seat.inputEps) + ") → false, 0 → false, bot demirliyken gaz 1 → true",
+                hiGas && hiSteer && !hiSmall && !hiZero && hiMoored,
+                "gaz " + hiGas + ", dümen " + hiSteer + ", küçük " + hiSmall + ", sıfır " + hiZero + ", demirliyken " + hiMoored);
+            seat.SetTestInput(true, 1f, 0f);
+        }
 
         // ---- Z5: hareket hâlinde iniş reddi ----
         seat.SetTestInput(true, 0f, 0f);
@@ -602,6 +687,7 @@ public static class FloodSeatVerify
         Check("Z6 TryExit → 1 sn içinde oyuncu zemine oturtulmuş iniş noktasında (yatay ≤ 0.10 m, düşey ≤ 0.05 m), CharacterController açık",
             exit6 && reachedAt >= 0f && posH <= 0.10f && Mathf.Abs(posV) <= 0.05f && cc != null && cc.enabled && player.transform.parent == parent0 && Vector3.Distance(seat.LastExitPoint, land) <= 1e-4f,
             "TryExit " + exit6 + ", " + (reachedAt >= 0f ? F2(reachedAt) + " sn'de vardı" : "varmadı") + ", 1. sn'de yatay " + F3(posH) + " m, düşey " + F3(posV) + " m, oyuncu " + V(player.transform.position) + ", LastExitPoint " + V(seat.LastExitPoint));
+        Check("Z6 indikten sonra HasInput false (koltuk boş)", !seat.HasInput && !seat.PlayerAboard, "HasInput " + seat.HasInput);
         Check("Z6 kapatılan bileşenlerin tamamı açık", stillOffB.Count == 0 && stillOffC == 0,
             wasBehaviours.Count + " bileşen (" + string.Join(", ", wasBehaviours.Select(b => b.GetType().Name)) + ") + " + wasColliders.Count + " collider; hâlâ kapalı: " +
             (stillOffB.Count == 0 ? "yok" : string.Join(", ", stillOffB)) + " / " + stillOffC + " collider");

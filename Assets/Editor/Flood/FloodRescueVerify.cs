@@ -33,6 +33,9 @@ public static class FloodRescueVerify
         "Assets/Scripts/Flood/Rescue/FloodVillagerRoster.cs", "Assets/Scripts/Flood/Rescue/FloodVillagerRoster.cs.meta",
         "Assets/Editor/Flood/FloodSliceInstaller.cs", "Assets/Editor/Flood/FloodSliceInstaller.cs.meta",
         "Assets/Editor/Flood/FloodRescueVerify.cs", "Assets/Editor/Flood/FloodRescueVerify.cs.meta",
+        // cila paketi: aynı işin diğer sahip dosyaları
+        "Assets/Scripts/Flood/FloodContracts.cs", "Assets/Scripts/Flood/Boat/FloodBoat.cs", "Assets/Scripts/Flood/Rescue/FloodBoatSeat.cs",
+        "Assets/Editor/Flood/FloodVillagerPlacer.cs", "Assets/Editor/Flood/FloodBoatVerify.cs", "Assets/Editor/Flood/FloodSeatVerify.cs",
     };
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -315,7 +318,81 @@ public static class FloodRescueVerify
         Check("S2 dekor 5..6, hepsi Depth ≤ −0.5, decor true", roster.decor.Count >= FloodSliceLayout.DecorPeopleMin && roster.decor.Count <= FloodSliceLayout.DecorPeopleMax && decorMaxDepth <= -0.5f && roster.decor.All(d => d.decor),
             roster.decor.Count + " dekor, en büyük Depth " + Fm(decorMaxDepth));
         Check("S2 sahnedeki Patient sayısı kurulumdan önce ve sonra aynı", patientsBefore == patientsAfter, patientsBefore + " → " + patientsAfter);
+
+        // ---- S2 yön ve yapı açıklığı (cila) ----
+        float maxFace = 0f, maxDecorFace = 0f; string worstFace = "-";
+        var faceRows = new List<string>();
+        for (int gi = 0; gi < roster.groups.Count; gi++)
+        {
+            var g = roster.groups[gi]; float gMax = 0f;
+            foreach (var m in g.members)
+            {
+                float a = FacingError(m.transform, g.dockPoint);
+                gMax = Mathf.Max(gMax, a);
+                if (a > maxFace) { maxFace = a; worstFace = "sıra " + (gi + 1) + " key " + g.key + " " + m.variant; }
+            }
+            faceRows.Add((gi + 1) + "/key" + g.key + " " + F1(gMax) + "°");
+        }
+        foreach (var d in roster.decor) maxDecorFace = Mathf.Max(maxDecorFace, FacingError(d.transform, director.mooringPoint));
+        Check("S2 her kurtarılacak köylü grubunun yanaşma noktasına dönük (ileri yön ile yatay yön arası ≤ 20°); dekor demire (suya/iskeleye) ≤ 20°",
+            total > 0 && maxFace <= 20f && maxDecorFace <= 20f,
+            "en büyük " + F2(maxFace) + "° (" + worstFace + "), dekor en büyük " + F2(maxDecorFace) + "° | grup başı en büyük: " + string.Join(", ", faceRows));
+        int badClear = 0, nClear = 0; float minClear = float.PositiveInfinity, minDecorClear = float.PositiveInfinity; string worstClear = "-";
+        var clearRows = new List<string>();
+        for (int gi = 0; gi < roster.groups.Count; gi++)
+        {
+            var g = roster.groups[gi]; var vals = new List<string>();
+            foreach (var m in g.members)
+            {
+                nClear++;
+                Vector3 p = m.transform.position;
+                float cl = Mathf.Min(FloodVillagerPlacer.StructureClearance(p), RayClearance(p));
+                vals.Add(F2(cl));
+                if (cl < minClear) { minClear = cl; worstClear = "sıra " + (gi + 1) + " key " + g.key + " " + m.variant; }
+                if (cl < FloodVillagerPlacer.StructureClearanceMin) badClear++;
+            }
+            clearRows.Add((gi + 1) + "/key" + g.key + " (" + g.spotLabel + "): " + string.Join(" ", vals));
+        }
+        foreach (var d in roster.decor)
+        {
+            nClear++;
+            float cl = Mathf.Min(FloodVillagerPlacer.StructureClearance(d.transform.position), RayClearance(d.transform.position));
+            minDecorClear = Mathf.Min(minDecorClear, cl);
+            if (cl < FloodVillagerPlacer.StructureClearanceMin) badClear++;
+        }
+        Check("S2 her köylü: kökten en yakın statik collider'a (korkuluk, sütun, duvar) yatay açıklık ≥ 0.30 m (kapsül + yatay ışın ölçümünün küçüğü)",
+            nClear == total + roster.decor.Count && badClear == 0,
+            nClear + " köylü, tutmayan " + badClear + ", kurtarılacak en küçük " + Fm(minClear) + " m (" + worstClear + "), dekor en küçük " + Fm(minDecorClear) + " m | " + string.Join("; ", clearRows));
         return true;
+    }
+
+    /// Kökün ileri yönü ile target'a yatay yön arası açı (derece).
+    private static float FacingError(Transform t, Vector3 target)
+    {
+        Vector3 to = target - t.position; to.y = 0f;
+        Vector3 f = t.forward; f.y = 0f;
+        if (to.sqrMagnitude < 1e-8f || f.sqrMagnitude < 1e-8f) return 0f;
+        return Vector3.Angle(f, to);
+    }
+
+    /// Bağımsız açıklık ölçümü: kök ekseninden 0.60..1.90 m yükseklikte (0.1 m adım) 36 yöne 1 m yatay ışın; statik collider'a en kısa isabet.
+    /// Eksen (0.30..1.90 m) bir collider'ın içindeyse 0.
+    private static float RayClearance(Vector3 root)
+    {
+        float best = 1f;
+        foreach (var c in Physics.OverlapCapsule(root + Vector3.up * 0.30f, root + Vector3.up * 1.90f, 0.01f, ~0, QueryTriggerInteraction.Ignore))
+            if (FloodVillagerPlacer.IsStaticObstacle(c)) return 0f;
+        for (int h = 0; h <= 13; h++)
+        {
+            Vector3 o = root + Vector3.up * (0.60f + 0.1f * h);
+            for (int a = 0; a < 36; a++)
+            {
+                float th = a * 10f * Mathf.Deg2Rad;
+                foreach (var hit in Physics.RaycastAll(o, new Vector3(Mathf.Sin(th), 0f, Mathf.Cos(th)), 1f, ~0, QueryTriggerInteraction.Ignore))
+                    if (hit.distance < best && FloodVillagerPlacer.IsStaticObstacle(hit.collider)) best = hit.distance;
+            }
+        }
+        return best;
     }
 
     // ================================================================== S14 kurulumu (başarısızlık yolu)
@@ -474,19 +551,25 @@ public static class FloodRescueVerify
         public float loadSeenAt = -1f, loadSeconds = -1f, loadDrift, unloadSeenAt = -1f, unloadSeconds = -1f, minClear = float.PositiveInfinity, maxDropErr, massErr = float.NaN;
         public string loadHint = "", unloadHint = "";
         public bool modeDriven, seatedOk, benchOk, mooringRestored, canExitAtDock, deliveredOk, unloadModeDriven, distinctDrops;
+        // cila: yükleme/indirme süresince gerçek demir sabit, yanaşmada aktarım sürerken CanExit false, sıkı tutma görüldü
+        public bool moorMovedLoad, moorMovedUnload, canExitDuringLoad;
+        public int loadBusyFrames, loadFirmFrames;
         public int deliveredBefore, deliveredAfter, aboardAfter;
         public List<FloodVillager> people = new List<FloodVillager>();
-        public bool LoadOk { get { return loadSeenAt >= 0f && loadSeenAt <= 0.2f && k > 0 && loadSeconds >= 0f && loadSeconds <= 0.6f * k + 2.5f && modeDriven && seatedOk && benchOk && loadDrift <= 1.0f && massErr <= 1e-3f && mooringRestored && !canExitAtDock; } }
-        public bool UnloadOk { get { return unloadSeenAt >= 0f && unloadSeenAt <= 0.2f && unloadSeconds >= 0f && unloadSeconds <= 0.5f * k + 3f && deliveredAfter == deliveredBefore + k && aboardAfter == 0 && deliveredOk && maxDropErr <= 0.05f && minClear >= 0.05f && distinctDrops && unloadModeDriven; } }
+        public bool LoadOk { get { return loadSeenAt >= 0f && loadSeenAt <= 0.2f && k > 0 && loadSeconds >= 0f && loadSeconds <= 0.6f * k + 2.5f && modeDriven && seatedOk && benchOk && loadDrift <= 1.0f && massErr <= 1e-3f && mooringRestored && !canExitAtDock &&
+                                      !moorMovedLoad && !canExitDuringLoad && loadBusyFrames > 0 && loadFirmFrames > 0; } }
+        public bool UnloadOk { get { return unloadSeenAt >= 0f && unloadSeenAt <= 0.2f && unloadSeconds >= 0f && unloadSeconds <= 0.5f * k + 3f && deliveredAfter == deliveredBefore + k && aboardAfter == 0 && deliveredOk && maxDropErr <= 0.05f && minClear >= 0.05f && distinctDrops && unloadModeDriven && !moorMovedUnload; } }
         public string LoadDetail()
         {
             return "Load " + (loadSeenAt >= 0f ? F3(loadSeenAt) + " sn'de" : "görülmedi") + ", ipucu '" + loadHint + "', k " + k + ", süre " + F2(loadSeconds) + " sn (sınır " + F1(0.6f * k + 2.5f) + "), bot sapması " + F2(loadDrift) +
-                   " m, mod Driven " + modeDriven + ", Seated/yuvada " + seatedOk + ", önce binen oturakta " + benchOk + ", kütle hatası " + massErr.ToString("E1", Inv) + ", demir geri yazıldı " + mooringRestored + ", yanaşmada CanExit " + canExitAtDock;
+                   " m, mod Driven " + modeDriven + ", Seated/yuvada " + seatedOk + ", önce binen oturakta " + benchOk + ", kütle hatası " + massErr.ToString("E1", Inv) + ", demir sabit (sonra) " + mooringRestored + ", yanaşmada CanExit " + canExitAtDock +
+                   ", aktarımda demir oynadı " + moorMovedLoad + ", aktarımda CanExit true görüldü " + canExitDuringLoad + " (" + loadBusyFrames + " meşgul kare, " + loadFirmFrames + " sıkı tutma karesi)";
         }
         public string UnloadDetail()
         {
             return "Unload " + (unloadSeenAt >= 0f ? F3(unloadSeenAt) + " sn'de" : "görülmedi") + ", ipucu '" + unloadHint + "', süre " + F2(unloadSeconds) + " sn (sınır " + F1(0.5f * k + 3f) + "), Delivered " + deliveredBefore + " → " + deliveredAfter +
-                   ", Aboard " + aboardAfter + ", noktaya en büyük sapma " + F3(maxDropErr) + " m, ayrı nokta " + distinctDrops + ", uçuşta en küçük yer açıklığı " + Fm(minClear) + " m, Pose Delivered " + deliveredOk + ", sonra mod Driven " + unloadModeDriven;
+                   ", Aboard " + aboardAfter + ", noktaya en büyük sapma " + F3(maxDropErr) + " m, ayrı nokta " + distinctDrops + ", uçuşta en küçük yer açıklığı " + Fm(minClear) + " m, Pose Delivered " + deliveredOk + ", sonra mod Driven " + unloadModeDriven +
+                   ", indirmede demir oynadı " + moorMovedUnload;
         }
     }
 
@@ -514,6 +597,13 @@ public static class FloodRescueVerify
         {
             yield return null;
             trip.loadDrift = Mathf.Max(trip.loadDrift, HDist(c.boat.transform.position, hold));
+            if (Vector3.Distance(c.boat.MooringPoint, c.director.mooringPoint) > 1e-3f || Mathf.Abs(Mathf.DeltaAngle(c.boat.MooringYawDeg, c.director.mooringYawDeg)) > 1e-3f) trip.moorMovedLoad = true;
+            if (c.director.Busy)
+            {
+                trip.loadBusyFrames++;
+                if (c.boat.MooringFirm) trip.loadFirmFrames++;
+                if (c.seat.CanExit(out _)) trip.canExitDuringLoad = true;
+            }
             if (c.pax.Count == want && !c.pax.Busy) { trip.loadSeconds = Time.time - t0; break; }
         }
         yield return null;
@@ -560,6 +650,7 @@ public static class FloodRescueVerify
         while (Time.time - t0 < 0.5f * k + 3f + 5f)
         {
             yield return null;
+            if (Vector3.Distance(c.boat.MooringPoint, c.director.mooringPoint) > 1e-3f || Mathf.Abs(Mathf.DeltaAngle(c.boat.MooringYawDeg, c.director.mooringYawDeg)) > 1e-3f) trip.moorMovedUnload = true;
             foreach (var v in people)
             {
                 if (v.Pose != RescuePose.Transfer) continue;
@@ -622,6 +713,13 @@ public static class FloodRescueVerify
             Vector3 dir = g.dockPoint - g.center; dir.y = 0f; dir.Normalize();
             Shoot("kurtarma_grup_" + (gi + 1) + "_key" + g.key, g.center + dir * 5.5f + Vector3.up * 1.2f, g.center - Vector3.up * 0.35f, 50f, 1024, 576);
             Shoot("kurtarma_grup_" + (gi + 1) + "_iskeleden", g.dockPoint + dir * 1.5f + Vector3.up * (g.center.y - g.dockPoint.y + 1.6f), g.center - Vector3.up * 0.3f, 30f, 1024, 576);
+            if (g.spotLabel == "Balkon")
+            {
+                // balkon yakın plan: korkuluk ile kol/gövde arası (önden ve yandan)
+                Vector3 side = new Vector3(-dir.z, 0f, dir.x);
+                Shoot("kurtarma_balkon_yakin_" + (gi + 1) + "_key" + g.key, g.center + dir * 2.8f + Vector3.up * 0.4f, g.center - Vector3.up * 0.2f, 50f, 1024, 576);
+                Shoot("kurtarma_balkon_yakin_yan_" + (gi + 1) + "_key" + g.key, g.center + dir * 1.6f + side * 2.4f + Vector3.up * 0.5f, g.center - Vector3.up * 0.2f, 55f, 1024, 576);
+            }
         }
         if (roster.decor.Count > 0)
         {
@@ -674,7 +772,7 @@ public static class FloodRescueVerify
 
         // ---- SA: demirde bin, 30 sn girdisiz bekle → otomatik demirleme; CanExit kesintisiz, sapma ≤ 1 m ----
         foreach (var w in Wait(seat.lockoutSeconds + 0.1f)) yield return null;
-        float tA = Time.time, autoAt = -1f, exitBroke = -1f, maxDevA = 0f, maxExitSpeed = 0f; int framesA = 0; string brokeWhy = "";
+        float tA = Time.time, autoAt = -1f, exitBroke = -1f, maxDevA = 0f, maxExitSpeed = 0f; int framesA = 0, drivenFramesAfter = 0, enters0 = -1, inputFrames = 0; string brokeWhy = "";
         while (Time.time - tA < 30f)
         {
             yield return null;
@@ -682,23 +780,32 @@ public static class FloodRescueVerify
             float dev = HDist(boat.transform.position, moor);
             maxDevA = Mathf.Max(maxDevA, dev);
             maxExitSpeed = Mathf.Max(maxExitSpeed, seat.ExitSpeed);
-            if (autoAt < 0f && director.AutoMoored) autoAt = Time.time - tA + seat.lockoutSeconds + 0.1f;
+            if (seat.HasInput) inputFrames++;
+            if (autoAt < 0f && director.AutoMoored) { autoAt = Time.time - tA + seat.lockoutSeconds + 0.1f; enters0 = boat.DrivenEnters; }
+            else if (autoAt >= 0f && boat.Mode == BoatMode.Driven) drivenFramesAfter++;
             if (exitBroke < 0f && !seat.CanExit(out _)) { exitBroke = Time.time - tA; brokeWhy = "iniş hızı " + F2(seat.ExitSpeed) + ", demire " + F2(dev) + " m"; }
         }
+        int entersAfter = enters0 >= 0 ? boat.DrivenEnters - enters0 : -1;
         Check("SA demirde bin, 30 sn girdisiz bekle → CanExit kesintisiz true, demirden sapma ≤ 1 m, bot kendiliğinden demirli (Mode Moored)",
             exitBroke < 0f && maxDevA <= 1.0f && director.AutoMoored && boat.Mode == BoatMode.Moored && framesA > 100 && seat.PlayerAboard && hakem.Current == FloodInteraction.FloodAction.Exit,
             (exitBroke < 0f ? "kesinti yok" : F1(exitBroke) + " sn'de kesildi (" + brokeWhy + ")") + ", en büyük sapma " + F3(maxDevA) + " m, en büyük iniş hızı " + F3(maxExitSpeed) + " m/s, otomatik demir binişten " +
             (autoAt >= 0f ? F2(autoAt) + " sn sonra" : "OLMADI") + ", " + framesA + " kare, akıntı " + F2(Valley.Flow(moor.x, moor.z).magnitude) + " m/s, sonda mod " + boat.Mode + ", hakem " + hakem.Current);
+        Check("SA demirlendikten sonra 30 sn sonuna kadar bot modu hiç Driven'a dönmez (kare örneği ve DrivenEnters sayacı; kare içi titreme yok); girdisiz: HasInput hiç true değil",
+            autoAt >= 0f && drivenFramesAfter == 0 && entersAfter == 0 && inputFrames == 0,
+            "Driven görülen kare " + drivenFramesAfter + ", Driven'a geçiş " + entersAfter + ", HasInput true kare " + inputFrames);
 
         // ---- S5: sürüş (otomatik demirden girdiyle çıkış dahil) ----
         water0 = mission.WaterRespawns;
         seat.SetTestInput(true, 1f, 0f);
-        float tDrive = Time.time, drivenAt = -1f;
+        float tDrive = Time.time, drivenAt = -1f; int frameDrive = Time.frameCount, drivenFrames = -1; bool thrustAtDriven = false;
         while (Time.time - tDrive < 3f)
         {
             yield return null;
-            if (drivenAt < 0f && boat.Mode == BoatMode.Driven && !director.AutoMoored) drivenAt = Time.time - tDrive;
+            if (drivenAt < 0f && boat.Mode == BoatMode.Driven && !director.AutoMoored) { drivenAt = Time.time - tDrive; drivenFrames = Time.frameCount - frameDrive; thrustAtDriven = boat.Throttle > 0.99f; }
         }
+        Check("S5 otomatik demirden gaz gelince ≤ 0.1 sn içinde Driven ve aynı karede gaz uygulanmış",
+            drivenAt >= 0f && drivenAt <= 0.1f && thrustAtDriven,
+            "Driven " + (drivenAt >= 0f ? F3(drivenAt) + " sn / " + drivenFrames + " kare sonra" : "olmadı") + ", o karede gaz " + thrustAtDriven);
         float sp5 = boat.HorizontalSpeed;
         Check("S5 SetTestInput(true, 1, 0) 3 sn → yatay hız ≥ 3 m/s; girdiyle yeniden Driven; WaterRespawns değişmedi",
             sp5 >= 3f && boat.Mode == BoatMode.Driven && drivenAt >= 0f && drivenAt <= 0.2f && mission.WaterRespawns == water0 && player.transform.parent == boat.DriverSeat,
@@ -728,7 +835,7 @@ public static class FloodRescueVerify
         Vector3 com0 = boat.Body.centerOfMass, inertia0 = boat.Body.inertiaTensor; float mass0 = boat.Body.mass;
         foreach (var w in PressLoad(c, trip0)) yield return null;
         trips.Add(trip0);
-        Check("S6 PressForTest → ≤ 0.6k + 2.5 sn içinde Count == k, Busy false, Mode Driven, Pose Seated, önce binenler oturakta, bot sapması ≤ 1.0 m, Body.mass == 400 + 80 + Σ Mass",
+        Check("S6 PressForTest → ≤ 0.6k + 2.5 sn içinde Count == k, Busy false, Mode Driven, Pose Seated, önce binenler oturakta, bot sapması ≤ 1.0 m, Body.mass == 400 + 80 + Σ Mass; aktarım boyunca ve sonra MooringPoint sabit, sıkı tutma, CanExit hiç true değil",
             trip0.LoadOk && trip0.k == k0, trip0.LoadDetail());
         Vector3 com1 = boat.Body.centerOfMass, inertia1 = boat.Body.inertiaTensor; float mass1 = boat.Body.mass;
         float comDiff = Vector3.Distance(com0, com1), inRel = 0f, inRaw = 0f;
@@ -919,6 +1026,31 @@ public static class FloodRescueVerify
         var markerEnd = GameObject.Find(FloodRescueDirector.MarkerName);
         Check("S12 hedef kalmayınca işaret gizli; görev HUD'u \"Kurtarılan: 20 / 20\"", markerEnd == null && mission.ObjectiveText.Contains(SelVadisiMission.HudRescuePrefix + "20 / 20"),
             "işaret " + (markerEnd == null ? "gizli" : "GÖRÜNÜR") + ", HUD: " + mission.ObjectiveText.Replace("\n", " | "));
+        // ---- S12 indirilenler: poz ve yön (cila) ----
+        foreach (var w in Wait(0.6f)) yield return null;   // AnyState geçişi (0.15 sn) otursun
+        {
+            int badPose = 0, badState = 0, nDel = 0; float maxFaceDel = 0f; var stateNames = new Dictionary<string, int>();
+            foreach (var v in roster.groups.SelectMany(g => g.members))
+            {
+                if (v.Pose != RescuePose.Delivered) continue;
+                nDel++;
+                if (v.AnimPose != FloodVillager.AnimIdle && v.AnimPose != FloodVillager.AnimWave) badPose++;
+                string st = "Animator yok";
+                if (v.animator != null && v.animator.isActiveAndEnabled && v.animator.runtimeAnimatorController != null)
+                {
+                    var info = v.animator.GetCurrentAnimatorStateInfo(0);
+                    st = info.IsName(FloodVillager.StateIdle) ? FloodVillager.StateIdle : info.IsName(FloodVillager.StateWave) ? FloodVillager.StateWave :
+                         info.IsName(FloodVillager.StateBenchSit) ? FloodVillager.StateBenchSit : info.IsName(FloodVillager.StateFloorSit) ? FloodVillager.StateFloorSit : "başka";
+                    if (v.animator.IsInTransition(0)) st += "(geçişte)";
+                }
+                if (st != FloodVillager.StateIdle && st != FloodVillager.StateWave) badState++;
+                stateNames[st] = (stateNames.TryGetValue(st, out int n) ? n : 0) + 1;
+                maxFaceDel = Mathf.Max(maxFaceDel, FacingError(v.transform, moor));
+            }
+            Check("S12 indirilen her kişi Idle/Wave pozunda (AnimPose ve Animator taban katmanı durumu; oturmuyor) ve iskeleye (demire) dönük ≤ 30°",
+                nDel == FloodSliceLayout.RescuePeople && badPose == 0 && badState == 0 && maxFaceDel <= 30f,
+                nDel + " kişi, poz dışı " + badPose + ", durum: " + string.Join(", ", stateNames.Select(kv => kv.Key + "×" + kv.Value)) + ", iskeleye en büyük açı " + F2(maxFaceDel) + "°");
+        }
         Line("  Tur: " + trips.Count + " sefer (" + G + " grup); ışınlamalı koşuda yükleme + indirme toplamı " + F1(trips.Sum(x => x.loadSeconds + x.unloadSeconds)) + " sn (S12 bölümü duvar süresi " + F1(tourSeconds) +
              " sn, S11 dahil); kurucunun tahmini tam tur süresi (6 m/s seyirle) " + F0(inst.estimatedTourSeconds) + " sn = " + F1(inst.estimatedTourSeconds / 60f) + " dk");
         Line("  İlk grup: alınma " + F2(trip0.loadSeconds) + " sn (k " + trip0.k + "), indirilme " + F2(trip0.unloadSeconds) + " sn");
@@ -927,6 +1059,7 @@ public static class FloodRescueVerify
             Shoot("kurtarma_pad_son", new Vector3(ex + 4.5f, wl + 4.5f, zc - 2.5f), new Vector3(ex - 10f, wl + 1.0f, zc - 9.5f), 60f);
             Shoot("kurtarma_pad_son_yakin", new Vector3(ex - 2.5f, wl + 2.6f, zc - 7.9f), new Vector3(ex - 9f, wl + 1.1f, zc - 7.9f), 55f);
             Shoot("kurtarma_pad_son_masadan", new Vector3(ex - 20f, wl + 4.0f, zc - 16f), new Vector3(ex - 8.5f, wl + 1.0f, zc - 8f), 60f);
+            Shoot("kurtarma_pad_son_iskeleden", moor + new Vector3(1.5f, 2.6f, 1.5f), new Vector3(ex - 8.5f, wl + 1.2f, zc - 8f), 50f);
         }
 
         // ---- uçtan uca son: in → masa ----

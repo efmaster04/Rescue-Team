@@ -480,18 +480,29 @@ public static class FloodBoatVerify
     private static void B10b()
     {
         var b = Spawn(new FlatFloodWater(0f, new Vector2(2.6f, 0f), 0.07f), 360f, Vector3.zero, 0f);
+        // gerçek demir başka yerde (30 m ileride, 40°): HoldHere ona dokunmamalı, yay tutma noktasına çekmeli
+        Vector3 anchor = new Vector3(0f, 0f, 30f); const float anchorYaw = 40f;
+        b.MoorAt(anchor, anchorYaw);
+        Vector3 start = b.Body.position;
         b.HoldHere();
-        var rb = b.Body; float t = 0f, maxDev = 0f, maxYaw = 0f, minUp = 1f;
+        bool holdAtStart = HDist(b.HoldPoint, start) <= 1e-4f && Mathf.Abs(Mathf.DeltaAngle(b.HoldYawDeg, 0f)) <= 1e-3f;
+        var rb = b.Body; float t = 0f, maxDev = 0f, maxYaw = 0f, minUp = 1f, maxMoorErr = 0f;
         for (int i = 0; i < Steps(20f); i++)
         {
             Advance(b, ref t);
-            maxDev = Mathf.Max(maxDev, HDist(rb.position, b.MooringPoint));
+            maxDev = Mathf.Max(maxDev, HDist(rb.position, b.HoldPoint));
             maxYaw = Mathf.Max(maxYaw, Mathf.Abs(Mathf.DeltaAngle(0f, Yaw(rb))));
             minUp = Mathf.Min(minUp, UpDot(rb));
+            maxMoorErr = Mathf.Max(maxMoorErr, Vector3.Distance(b.MooringPoint, anchor) + Mathf.Abs(Mathf.DeltaAngle(b.MooringYawDeg, anchorYaw)));
         }
         Check("B10b HoldHere, yan akıntı (2.6,0), Payload 360, dalga 0.07, 20 sn: sapma ≤ 1.0 m, |Δyaw| ≤ 10°, dot ≥ 0.9",
-            b.MooringFirm && maxDev <= 1.0f && maxYaw <= 10f && minUp >= 0.9f,
-            "en büyük sapma " + F3(maxDev) + " m (son " + F3(HDist(rb.position, b.MooringPoint)) + "), |Δyaw| " + F2(maxYaw) + "°, en küçük dot " + F3(minUp));
+            b.MooringFirm && holdAtStart && maxDev <= 1.0f && maxYaw <= 10f && minUp >= 0.9f,
+            "tutma noktasından en büyük sapma " + F3(maxDev) + " m (son " + F3(HDist(rb.position, b.HoldPoint)) + "), |Δyaw| " + F2(maxYaw) + "°, en küçük dot " + F3(minUp) + ", tutma noktası başlangıçta " + holdAtStart);
+        b.SetDriven();
+        bool afterDriven = Vector3.Distance(b.MooringPoint, anchor) <= 1e-6f && !b.MooringFirm;
+        Check("B10d HoldHere gerçek demiri taşımaz: 20 sn tutma boyunca ve SetDriven sonrası MooringPoint / MooringYawDeg sabit (≤ 1e-6)",
+            maxMoorErr <= 1e-6f && afterDriven,
+            "demir " + V(b.MooringPoint) + " / " + F2(b.MooringYawDeg) + "° (beklenen " + V(anchor) + " / " + F0(anchorYaw) + "°), en büyük fark " + maxMoorErr.ToString("E1", Inv) + ", tutma noktası " + V(b.HoldPoint));
     }
 
     private static void B10c()
