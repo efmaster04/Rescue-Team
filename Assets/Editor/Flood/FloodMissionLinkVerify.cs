@@ -74,16 +74,22 @@ public static class FloodMissionLinkVerify
 
     private static FakeSource MakeSource()
     {
-        var animators = UnityEngine.Object.FindObjectsByType<PeopleAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-        Require(animators.Length > 0, "Sahte kaynağa arkadaşın PeopleAnimator kişi listesi gerekli.");
+        // Sahte kişiler arkadaşın çatı/balkon NOKTALARINDA durur. Figürler sahneden silindiği için (başarılı kurulum) noktalar yerleşim
+        // kaynağından (sahnede figür varsa onlar, yoksa pişmiş veri) okunur ve her biri için geçici, kaydedilmeyen boş bir kök kurulur.
+        var layout = FloodVillagerPlacer.ReadLayout(SceneManager.GetActiveScene());
+        Require(layout.points.Count > 0, "Sahte kaynağa arkadaşın kişi noktaları gerekli (kaynak: " + layout.describe + ").");
+        Line("Sahte kaynak noktaları: " + layout.describe);
+        var holder = new GameObject("FloodMissionLinkVerify_Kisiler");
+        holder.hideFlags = HideFlags.DontSave;
         var source = new FakeSource();
-        foreach (var p in animators[0].people)
+        foreach (var p in layout.points)
         {
-            if (p == null || p.root == null || p.group < 0) continue;
-            var parts = p.root.name.Split('_');
-            if (parts.Length < 2 || (parts[1] != "Roof" && parts[1] != "Balcony")) continue;
-            source.people.Add(new FakeRescuable { Root = p.root, GroupKey = p.group,
-                SpotLabel = parts[1] == "Roof" ? "Çatı" : "Balkon", BoardOrder = source.people.Count });
+            if (p.group < 0 || (p.loc != "Roof" && p.loc != "Balcony")) continue;
+            var root = new GameObject(p.name).transform;
+            root.SetParent(holder.transform, false);
+            root.SetPositionAndRotation(p.position, Quaternion.Euler(0f, p.yawDeg, 0f));
+            source.people.Add(new FakeRescuable { Root = root, GroupKey = p.group,
+                SpotLabel = p.loc == "Roof" ? "Çatı" : "Balkon", BoardOrder = source.people.Count });
         }
         Require(source.people.Count > 0, "Sahte kaynakta çatı/balkon kişisi bulunamadı.");
         return source;

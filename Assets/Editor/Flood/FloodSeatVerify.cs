@@ -192,8 +192,11 @@ public static class FloodSeatVerify
         Vector3 boarding = FloodSliceLayout.BoardingSpot();
         Line("Masa " + V(desk) + (deskGo == null ? " (formül)" : "") + ", doğma " + V(spawn) + (spawnGo == null ? " (formül)" : "") + ", biniş " + V(boarding));
 
-        FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRoot);
+        int friendFiguresBefore = FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRoot).Count;
+        bool friendRootBefore = friendRoot != null;
         bool friendActiveBefore = friendRoot != null && friendRoot.activeSelf;
+        bool bakedBefore = FloodFriendPoints.Exists;
+        string bakedTextBefore = bakedBefore ? File.ReadAllText(FloodFriendPoints.DataPath) : "";
         bool dirtyBefore = scene.isDirty;
 
         var plan = FloodVillagerPlacer.MakePlan(scene, mooring, desk, spawn, boarding);
@@ -202,7 +205,7 @@ public static class FloodSeatVerify
 
         // P1
         Check("P1 aday tablosu raporda (tüm Roof/Balcony grupları, group ≥ 0)", plan.candidates.Count > 0 && plan.report != null && plan.report.Contains("Aday tablosu"),
-            plan.candidates.Count + " grup, kişi noktası " + plan.friendPeople);
+            plan.candidates.Count + " grup, kişi noktası " + plan.friendPeople + ", kaynak " + (plan.layout != null ? plan.layout.describe : "-"));
 
         // P2
         int G = plan.groups.Count, sum = plan.groups.Sum(g => g.spots.Count);
@@ -346,9 +349,17 @@ public static class FloodSeatVerify
         }
         Check("P10 her köylü (kurtarılacak + dekor): kökten en yakın statik collider'a yatay açıklık ≥ 0.30 m (kapsül ve ışın ölçümü)", nClear > 0 && badClear == 0,
             nClear + " nokta, tutmayan " + badClear + ", kurtarılacak en küçük " + Fm(minPlaced) + " m (" + worstClear + "; ışınla en küçük " + Fm(minRay) + "), dekor en küçük " + Fm(minDecorClear) + " m | " + string.Join("; ", perGroup));
-        bool friendActiveAfter = friendRoot != null && friendRoot.activeSelf;
-        Check("P8 sahne değişmedi (isDirty false), arkadaşın figür kökü etkinliği değişmedi", !scene.isDirty && !dirtyBefore && friendRoot != null && friendActiveBefore == friendActiveAfter,
-            "isDirty " + scene.isDirty + ", figür kökü " + (friendRoot != null ? "'" + friendRoot.name + "' " + (friendActiveBefore ? "açık" : "kapalı") + " → " + (friendActiveAfter ? "açık" : "kapalı") : "yok"));
+        // Plan yalnız okur: sahne kirlenmez, arkadaşın figürleri (varsa) ne silinir ne açılıp kapanır, pişmiş nokta dosyası yazılmaz.
+        // Kaydedilmiş sahnede figür yoktur (başarılı kurulum siler): o durumda noktalar pişmiş veriden gelmiş olmalı.
+        int friendFiguresAfter = FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRootAfter).Count;
+        bool friendActiveAfter = friendRootAfter != null && friendRootAfter.activeSelf;
+        bool bakedSame = bakedBefore == FloodFriendPoints.Exists && (!bakedBefore || File.ReadAllText(FloodFriendPoints.DataPath) == bakedTextBefore);
+        bool sourceOk = plan.layout != null && plan.layout.points.Count > 0 && (friendFiguresBefore > 0 || plan.layout.fromBaked);
+        Check("P8 sahne değişmedi (isDirty false); arkadaşın figürleri plan sırasında silinmedi / açılıp kapanmadı; pişmiş nokta dosyası değişmedi; figür yoksa noktalar pişmiş veriden",
+            !scene.isDirty && !dirtyBefore && friendRootBefore == (friendRootAfter != null) && friendFiguresBefore == friendFiguresAfter && friendActiveBefore == friendActiveAfter && bakedSame && sourceOk,
+            "isDirty " + scene.isDirty + ", figür kökü " + (friendRootBefore ? "var (" + (friendActiveBefore ? "açık" : "kapalı") + ", " + friendFiguresBefore + " figür)" : "yok") + " → " +
+            (friendRootAfter != null ? "var (" + (friendActiveAfter ? "açık" : "kapalı") + ", " + friendFiguresAfter + " figür)" : "yok") + ", pişmiş dosya " + (bakedSame ? "aynı" : "DEĞİŞTİ") +
+            ", nokta kaynağı " + (plan.layout != null ? plan.layout.describe : "-"));
     }
 
     /// yawDeg yönü ile p'den target'a yatay yön arası açı (derece).

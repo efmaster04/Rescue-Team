@@ -266,7 +266,7 @@ namespace RescueFlood
 
         // Dilim nesne adları (kurucu, görev ve doğrulamalar ortak kullanır)
         public const string VillagersRootName = "Flood_Koyluler";             // köylüler + FloodVillagerRoster (kurucu sahibi)
-        public const string FriendPeopleRootName = "Insanlar (animasyonlu)";  // arkadaşın figür kökü (PeopleAnimator); kurucu yalnız yerleşim başarılıysa kapatır
+        public const string FriendPeopleRootName = "Insanlar (animasyonlu)";  // arkadaşın figür kökü (PeopleAnimator); kurucu yalnız yerleşim başarılıysa sahneden siler
 
         // Köylüler: 12 varyant, dağıtım sırası (erkek/kadın, genç/yaşlı karışık). FBX SK_Villager_<ad>, prefab Villager_<ad>.
         public const int VillagerVariantCount = 12;
