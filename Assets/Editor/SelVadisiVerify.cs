@@ -100,17 +100,19 @@ public static class SelVadisiVerify
             var m = UnityEngine.Object.FindAnyObjectByType<SelVadisiMission>(FindObjectsInactive.Include);
             Check("(b) SelVadisiMission: masa, oyuncu, yeniden doğma, işaret malzemesi", m != null && m.reportDesk != null && m.player != null && m.fallRespawn != null && m.beaconMaterial != null,
                 m != null ? "gereken " + m.requiredReports : "yok");
-            // sel ilk dilimi: köylüler kurulu (20 kurtarılacak + dekor), arkadaşın prosedürel figürleri kapalı
+            // sel ilk dilimi: köylüler kurulu (20 kurtarılacak + dekor), arkadaşın prosedürel figürleri sahneden silinmiş
             var villagerRoots = EditorSceneManager.GetActiveScene().GetRootGameObjects().Where(g => g.name == FloodSliceLayout.VillagersRootName).ToList();
             var roster = villagerRoots.Count == 1 ? villagerRoots[0].GetComponent<FloodVillagerRoster>() : null;
             var friends = UnityEngine.Object.FindObjectsByType<PeopleAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             int rescuables = roster != null ? roster.Rescuables.Count : 0, decor = roster != null && roster.decor != null ? roster.decor.Count(d => d != null) : 0;
-            Check("(b) köylüler kurulu, arkadaşın figürleri kapalı",
+            int friendFigures = FloodVillagerPlacer.CountFriendFigures(EditorSceneManager.GetActiveScene(), out _);
+            bool friendRootObject = FloodSliceInstaller.FindInScene(EditorSceneManager.GetActiveScene(), FloodSliceLayout.FriendPeopleRootName) != null;
+            Check("(b) köylüler kurulu, sahnede arkadaşın figürü 0 (PeopleAnimator ve figür kökü yok)",
                 villagerRoots.Count == 1 && roster != null && rescuables == FloodSliceLayout.RescuePeople &&
                 decor >= FloodSliceLayout.DecorPeopleMin && decor <= FloodSliceLayout.DecorPeopleMax &&
-                friends.Length >= 1 && friends.All(f => !f.gameObject.activeInHierarchy),
+                friends.Length == 0 && friendFigures == 0 && !friendRootObject,
                 FloodSliceLayout.VillagersRootName + " kökü " + villagerRoots.Count + ", köylü " + rescuables + " / " + FloodSliceLayout.RescuePeople + ", dekor " + decor +
-                ", figür kökü " + friends.Length + " (etkin " + friends.Count(f => f.gameObject.activeInHierarchy) + ")");
+                ", PeopleAnimator " + friends.Length + ", figür " + friendFigures + ", figür kökü nesnesi " + (friendRootObject ? "DURUYOR" : "yok"));
         }
         catch (Exception e) { Fail("hazırlık: " + e); Finish(); return; }
 

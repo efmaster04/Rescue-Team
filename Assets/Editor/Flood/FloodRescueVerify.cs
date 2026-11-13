@@ -153,8 +153,10 @@ public static class FloodRescueVerify
         Line("---- S0-S2 (kopyada, Play öncesi) ----");
         Check("Kurulum iki kez: sonuçlar aynı (köylü " + inst.rescuableCount + ", grup " + inst.groupCount + ", dekor " + inst.decorCount + ")",
             first.villagersOk == inst.villagersOk && first.groupCount == inst.groupCount && first.rescuableCount == inst.rescuableCount && first.decorCount == inst.decorCount &&
-            Vector3.Distance(first.mooring, inst.mooring) <= 1e-6f && first.boat == null && inst.boat != null,
-            "ilk kurulumun botu " + (first.boat == null ? "silinmiş" : "duruyor") + ", villagersOk " + first.villagersOk + "/" + inst.villagersOk);
+            Vector3.Distance(first.mooring, inst.mooring) <= 1e-6f && first.boat == null && inst.boat != null && first.villagerHash == inst.villagerHash,
+            "ilk kurulumun botu " + (first.boat == null ? "silinmiş" : "duruyor") + ", villagersOk " + first.villagersOk + "/" + inst.villagersOk +
+            ", köylü konum+yön özeti 0x" + first.villagerHash.ToString("X8", Inv) + " / 0x" + inst.villagerHash.ToString("X8", Inv) +
+            " (ilk kurulumun nokta kaynağı " + (first.layoutFromBaked ? "pişmiş veri" : "sahne figürleri") + ", ikincinin " + (inst.layoutFromBaked ? "pişmiş veri" : "sahne figürleri") + ")");
 
         instVillagerPos.Clear(); instDocks.Clear();
         var roster0 = inst.villagers != null ? inst.villagers.GetComponent<FloodVillagerRoster>() : null;
@@ -249,9 +251,14 @@ public static class FloodRescueVerify
             "), en büyük x " + F2(maxX) + " (sınır " + F2(ex - 4.9f) + ")");
 
         // ---- S2 köylüler ----
-        FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRoot);
-        Check("S2 villagersOk; arkadaşın figür kökü kapalı; friendPeopleDisabled == figür sayısı", inst.villagersOk && friendRoot != null && !friendRoot.activeInHierarchy && inst.friendPeopleDisabled == friendCount && friendCount > 0,
-            "villagersOk " + inst.villagersOk + (inst.villagersOk ? "" : " (" + inst.failReason + ")") + ", figür kökü " + (friendRoot != null ? (friendRoot.activeInHierarchy ? "AÇIK" : "kapalı") : "yok") + ", kapatılan " + inst.friendPeopleDisabled + " / " + friendCount);
+        int figuresLeft = FloodVillagerPlacer.CountFriendFigures(scene, out int animatorsLeft);
+        bool friendRootGone = FloodSliceInstaller.FindInScene(scene, FloodSliceLayout.FriendPeopleRootName) == null;
+        Check("S2 villagersOk; sahnede arkadaşın figürü 0 (PeopleAnimator 0, figür kökü yok); ilk kurulum var olan figürlerin hepsini sildi, ikincide silinecek kalmadı; ikinci kurulumun noktaları pişmiş veriden",
+            inst.villagersOk && figuresLeft == 0 && animatorsLeft == 0 && friendRootGone && first.friendPeopleRemoved == friendCount && first.friendPeopleLeft == 0 && inst.friendPeopleRemoved == 0 && inst.friendPeopleLeft == 0 &&
+            inst.layoutFromBaked && inst.layoutPoints > 0 && FloodFriendPoints.Exists,
+            "villagersOk " + inst.villagersOk + (inst.villagersOk ? "" : " (" + inst.failReason + ")") + ", sahnede figür " + figuresLeft + ", PeopleAnimator " + animatorsLeft + ", figür kökü " + (friendRootGone ? "yok" : "DURUYOR") +
+            ", ilk kurulumda silinen " + first.friendPeopleRemoved + " / " + friendCount + ", ikincide silinen " + inst.friendPeopleRemoved + ", nokta " + inst.layoutPoints + " (" + (inst.layoutFromBaked ? "pişmiş veri" : "sahne figürleri") + ")" +
+            (string.IsNullOrEmpty(first.bakeNote) ? "" : ", " + first.bakeNote));
         int total = roster.groups.Sum(g => g.members.Count), G = roster.groups.Count;
         bool sizes = roster.groups.All(g => g.members.Count >= FloodSliceLayout.GroupSizeMin && g.members.Count <= FloodSliceLayout.GroupSizeMax);
         Check("S2 kurtarılacak köylü == 20; grup sayısı ∈ [6, 7] (8..10 UYARI; < 6 ya da > 10 FAIL); her grup 2 ≤ n ≤ 4",
@@ -407,13 +414,33 @@ public static class FloodRescueVerify
         var player = UnityEngine.Object.FindAnyObjectByType<ThirdPersonPlayer>(FindObjectsInactive.Include);
         var orbit = UnityEngine.Object.FindAnyObjectByType<OrbitCamera>(FindObjectsInactive.Include);
         if (player == null || orbit == null) { Fail("S14 kurulum: oyuncu / kamera", ""); return false; }
+        // Kaydedilmiş sahnede figürler silinmiştir (başarılı kurulum). Önce o durumdaki başarısızlık raporu denetlenir; sonra "figürlü"
+        // ön koşul (harita yeni üretilmiş makine) pişmiş noktalardan üretilen görünmez dublör kökle kurulur (FloodFriendPoints.CreateStandIn).
+        int figuresBefore = FloodVillagerPlacer.CountFriendFigures(scene, out _);
+        bool standIn = false;
+        if (figuresBefore == 0)
+        {
+            var bare = FloodSliceInstaller.Install(scene, player, orbit, true);
+            Check("S14 figürsüz sahnede Install(simulateVillagerFailure) → villagersOk false, rapor \"HATA\" ve \"sahnede arkadaş figürü YOK\" içerir, figür üretilmez",
+                !bare.villagersOk && bare.report != null && bare.report.Contains("HATA") && bare.report.Contains("sahnede arkadaş figürü YOK") && bare.friendPeopleLeft == 0 && bare.friendPeopleRemoved == 0 &&
+                FloodVillagerPlacer.CountFriendFigures(scene, out int bareAnimators) == 0 && bareAnimators == 0,
+                "villagersOk " + bare.villagersOk + ", sahnede figür " + bare.friendPeopleLeft);
+            var baked = FloodFriendPoints.Load(out string bakedError);
+            if (baked == null) { Fail("S14 figür dublörü: pişmiş veri", bakedError); return false; }
+            FloodFriendPoints.CreateStandIn(scene, baked);
+            standIn = true;
+            figuresBefore = FloodVillagerPlacer.CountFriendFigures(scene, out _);
+            Line("S14 ön koşul: sahnede figür yoktu; pişmiş veriden " + figuresBefore + " noktalı figür dublörü kuruldu (" + FloodFriendPoints.StandInNote + "; yalnız geçici kopyaya kaydedilir)");
+        }
         var res = FloodSliceInstaller.Install(scene, player, orbit, true);
         FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRoot);
         var director = res.director != null ? res.director.GetComponent<FloodRescueDirector>() : null;
-        Check("S14 Install(simulateVillagerFailure) → villagersOk false, rapor \"HATA\" içerir, figür kökü açık, Flood_Koyluler yok, bot ve Flood_Kurtarma var, director.roster null",
+        Check("S14 Install(simulateVillagerFailure) → villagersOk false, rapor \"HATA\" içerir, figür kökü açık ve figürler SİLİNMEDİ, Flood_Koyluler yok, bot ve Flood_Kurtarma var, director.roster null",
             !res.villagersOk && res.report != null && res.report.Contains("HATA") && friendRoot != null && friendRoot.activeInHierarchy && RootCount(scene, FloodSliceLayout.VillagersRootName) == 0 && res.villagers == null &&
-            RootCount(scene, FloodBoatSpec.RootName) == 1 && RootCount(scene, FloodSliceInstaller.DirectorName) == 1 && director != null && director.roster == null && res.friendPeopleDisabled == 0,
-            "villagersOk " + res.villagersOk + ", failReason '" + res.failReason + "', figür kökü " + (friendRoot != null ? (friendRoot.activeInHierarchy ? "açık" : "KAPALI") : "yok") + ", köylü kökü " +
+            RootCount(scene, FloodBoatSpec.RootName) == 1 && RootCount(scene, FloodSliceInstaller.DirectorName) == 1 && director != null && director.roster == null &&
+            res.friendPeopleRemoved == 0 && figuresBefore > 0 && res.friendPeopleLeft == figuresBefore,
+            "villagersOk " + res.villagersOk + ", failReason '" + res.failReason + "', figür kökü " + (friendRoot != null ? (friendRoot.activeInHierarchy ? "açık" : "KAPALI") : "yok") + (standIn ? " (" + FloodFriendPoints.StandInNote + ")" : "") +
+            ", figür " + res.friendPeopleLeft + " / " + figuresBefore + ", silinen " + res.friendPeopleRemoved + ", köylü kökü " +
             RootCount(scene, FloodSliceLayout.VillagersRootName) + ", bot " + RootCount(scene, FloodBoatSpec.RootName) + ", yönetici " + RootCount(scene, FloodSliceInstaller.DirectorName));
         foreach (string l in (res.report ?? "").Split('\n')) if (l.StartsWith("HATA", StringComparison.Ordinal)) Line("  " + l);
         if (!EditorSceneManager.SaveScene(scene, FailCopyPath, true)) { Fail("S14 kopya kaydı", FailCopyPath); return false; }

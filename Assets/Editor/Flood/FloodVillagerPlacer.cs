@@ -8,7 +8,8 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// Köylü YERLEŞİM PLANI (K-YERLEŞİM kapısı): arkadaşın figür noktalarından 20 kurtarılacak köylünün (grup × 2-4) ve Pad'deki
-/// dekor köylülerin yerini hesaplar. Sahneye nesne KOYMAZ, figürleri KAPATMAZ, sahneyi DEĞİŞTİRMEZ (yalnız okur ve fizik sorgular).
+/// dekor köylülerin yerini hesaplar. Sahneye nesne KOYMAZ, figürleri SİLMEZ, sahneyi DEĞİŞTİRMEZ (yalnız okur ve fizik sorgular).
+/// Nokta kaynağı (ReadLayout): sahnede figür varsa onlar (pişmiş veriyle karşılaştırılır), yoksa pişmiş veri (FloodFriendPoints).
 /// Sayılar FloodSliceLayout'tan; eşik gevşetme yok: plan tutmazsa ok = false ve rapora "SÖZLEŞME ÖNERİSİ" yazılır.
 public static class FloodVillagerPlacer
 {
@@ -41,7 +42,8 @@ public static class FloodVillagerPlacer
         public List<Spot> decor = new List<Spot>();
         public List<string> decorVariants = new List<string>();
         public List<Candidate> candidates = new List<Candidate>();      // tüm Roof/Balcony grupları (tablo)
-        public int friendPeople; public int visibleGroups; public int rescuableCount;
+        public int friendPeople; public int visibleGroups; public int rescuableCount;   // friendPeople: plana giren kişi noktası sayısı
+        public Layout layout;                                            // noktaların kaynağı
         public string report;                                            // aday tablosu + seçim + uyarılar
     }
 
@@ -97,6 +99,60 @@ public static class FloodVillagerPlacer
             });
         }
         return list;
+    }
+
+    /// Yerleşim noktalarının kaynağı. points: plana giren noktalar; sceneFigures: sahnede okunan figür sayısı (0 = figür yok).
+    public sealed class Layout
+    {
+        public List<FriendPerson> points = new List<FriendPerson>();
+        public List<FriendPerson> scenePoints = new List<FriendPerson>();   // sahnedeki figürlerden taze okunan (pişirmek için)
+        public GameObject friendRoot;
+        public int sceneFigures;
+        public bool fromBaked;          // points pişmiş veriden (figür yok ya da figürler pişmiş veriyle aynı)
+        public bool bakedExists;
+        public string mismatch;         // figür var ve pişmiş veriyle uyuşmuyor / pişmiş veri yok ya da bozuk: neden (yoksa null)
+        public string describe;         // rapor metni
+    }
+
+    /// Yerleşim noktaları: sahnede figür varsa onlardan (pişmiş veriyle toleransla aynıysa pişmiş değerler kullanılır: figürlü ve
+    /// figürsüz kurulum bit bit aynı plana varır), figür yoksa pişmiş veriden. Sahneyi ve dosyayı DEĞİŞTİRMEZ.
+    public static Layout ReadLayout(Scene scene)
+    {
+        var lay = new Layout();
+        lay.scenePoints = ReadFriendPeople(scene, out lay.friendRoot);
+        lay.sceneFigures = lay.scenePoints.Count;
+        var baked = FloodFriendPoints.Load(out string bakedError);
+        lay.bakedExists = baked != null;
+        if (lay.sceneFigures > 0)
+        {
+            lay.mismatch = baked == null ? bakedError : FloodFriendPoints.Compare(lay.scenePoints, baked);
+            lay.fromBaked = lay.mismatch == null;
+            lay.points = lay.fromBaked ? baked : lay.scenePoints;
+            lay.describe = "sahnedeki figürler (" + lay.sceneFigures + (lay.fromBaked ? "; pişmiş veriyle aynı" : baked == null ? "; " + bakedError : "; PİŞMİŞ VERİYLE UYUŞMUYOR: " + lay.mismatch) + ")";
+        }
+        else if (baked != null)
+        {
+            lay.fromBaked = true;
+            lay.points = baked;
+            lay.describe = "pişmiş veri (" + baked.Count + " nokta, " + FloodFriendPoints.DataPath + "; sahnede figür yok)";
+        }
+        else lay.describe = "YOK (sahnede figür yok; " + bakedError + ")";
+        return lay;
+    }
+
+    /// Sahnede kalan arkadaş figürü: tüm PeopleAnimator'lardaki kökü dolu kişiler. animators = PeopleAnimator sayısı (kapalılar dahil).
+    public static int CountFriendFigures(Scene scene, out int animators)
+    {
+        animators = 0;
+        int n = 0;
+        foreach (var a in Object.FindObjectsByType<PeopleAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (a == null || a.gameObject.scene != scene) continue;
+            animators++;
+            if (a.people == null) continue;
+            foreach (var p in a.people) if (p != null && p.root != null) n++;
+        }
+        return n;
     }
 
     private static string PathOf(Transform t)
@@ -427,13 +483,17 @@ public static class FloodVillagerPlacer
         var warnings = new List<string>();
         Physics.SyncTransforms();
 
-        var people = ReadFriendPeople(scene, out GameObject friendRoot);
+        var layout = ReadLayout(scene);
+        var people = layout.points;
+        GameObject friendRoot = layout.friendRoot;
+        plan.layout = layout;
         plan.friendPeople = people.Count;
         if (people.Count == 0)
         {
             plan.ok = false;
             plan.failReason = "kişi noktası yok";
-            sb.AppendLine("YERLEŞİM PLANI: kişi noktası yok (PeopleAnimator " + (friendRoot != null ? "boş" : "bulunamadı") + ")");
+            sb.AppendLine("YERLEŞİM PLANI: kişi noktası yok — kaynak " + layout.describe + " (PeopleAnimator " + (friendRoot != null ? "boş" : "bulunamadı") +
+                          "; haritayı yeniden üretin: Rescue Team > Sel Vadisi > Haritayı Yeniden Üret ve Görevi Kur)");
             plan.report = sb.ToString();
             return plan;
         }
@@ -553,7 +613,7 @@ public static class FloodVillagerPlacer
 
         // ---- rapor ----
         sb.AppendLine("YERLEŞİM PLANI (K-YERLEŞİM) — demir " + V3(mooring) + ", figür kökü " + (friendRoot != null ? "'" + friendRoot.name + "' (" + (friendRoot.activeInHierarchy ? "açık" : "kapalı") + ")" : "yok") +
-                      ", kişi noktası " + people.Count + " (Roof " + people.Count(p => p.loc == "Roof") + ", Balcony " + people.Count(p => p.loc == "Balcony") + ", Pad " + padPeople + ")");
+                      ", nokta kaynağı " + layout.describe + ", kişi noktası " + people.Count + " (Roof " + people.Count(p => p.loc == "Roof") + ", Balcony " + people.Count(p => p.loc == "Balcony") + ", Pad " + padPeople + ")");
         sb.AppendLine("Aday tablosu (Roof/Balcony, group ≥ 0): " + plan.candidates.Count + " grup; uygun (nokta ≥ " + FloodSliceLayout.GroupSizeMin + ", yanaşma var, ≤ " +
                       FloodSliceLayout.DockDistanceMax.ToString("F0", Inv) + " m) " + eligible.Count + ", bunların görünürü " + eligibleVisible.Count + ", Σ kapasite " + eligible.Sum(c => c.Capacity));
         sb.AppendLine("  key | yer    | arkadaş | zemin | nokta | yanaşma | demire m (yön) | derinlik | akıntı | minDerinlik | görünür | neden");

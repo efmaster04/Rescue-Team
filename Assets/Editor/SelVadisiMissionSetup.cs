@@ -21,7 +21,10 @@ using UnityEngine.SceneManagement;
 //  4. Görev nesnesi (SelVadisiMission), koordinasyon masası işareti, işaret malzemesi ve gölge mesafesi ayarı kurulur.
 //  5. Sahne Build Settings'e eklenir (OfficeGarage ilk sırada kalır); "selvadisi" işi oluşturulur ve kataloğa eklenir.
 //  6. Sel ilk dilimi (kurtarma botu + 20 köylü + dekor; FloodSliceInstaller) görev nesnesinden hemen sonra kurulur. Köylüler
-//     kurulamazsa rapora HATA yazılır, batch çıkış kodu 1 olur; sahne yine telsiz yoluyla oynanabilir kaydedilir.
+//     yerleşince haritanın prosedürel figürleri (PeopleAnimator kökü, ~217 figür) sahneden SİLİNİR; noktaları
+//     Assets/Editor/Flood/FloodFriendPoints.txt dosyasında pişmiş durur (sonraki kurulumlar aynı yerleşimi oradan çıkarır).
+//     Köylüler kurulamazsa rapora HATA yazılır, batch çıkış kodu 1 olur; figürler silinmez, sahne telsiz yoluyla oynanabilir
+//     kaydedilir (figürler daha önce silinmişse telsiz yolunda grup kalmaz: harita SV_REBUILD=1 ile yeniden üretilmelidir).
 // Batchmode: Unity.exe -batchmode -projectPath ... -executeMethod SelVadisiMissionSetup.ApplyBatch -logFile <dosya>
 public static class SelVadisiMissionSetup
 {
@@ -274,12 +277,14 @@ public static class SelVadisiMissionSetup
         var flood = FloodSliceInstaller.Install(scene, player, orbit, simulateFloodFailure);
         Line("Sel dilimi: " + flood.report);
         bool floodFailed = !flood.villagersOk;
-        if (floodFailed) Line("HATA: Sel dilimi köylüleri kurulamadı (" + flood.failReason + "). Arkadaşın figürleri açık bırakıldı; görev telsiz yoluna döner.");
+        if (floodFailed) Line("HATA: Sel dilimi köylüleri kurulamadı (" + flood.failReason + "). " +
+                              (flood.friendPeopleLeft > 0 ? "Arkadaşın figürleri silinmedi (açık, " + flood.friendPeopleLeft + " figür); görev telsiz yoluna döner."
+                                                          : "Sahnede arkadaş figürü yok (önceki kurulum silmiş): telsiz yolunda bildirilecek grup kalmaz; haritayı yeniden üretin (SV_REBUILD=1)."));
         int roofGroups = flood.villagersOk ? flood.groupCount : CountGroups();
         mission.requiredReports = flood.villagersOk ? RescueFlood.FloodSliceLayout.RequiredReports(flood.groupCount)
                                                     : Mathf.Clamp(Mathf.RoundToInt(roofGroups * 0.25f), 4, 8);
         Line("Görev: çatı/balkon grubu " + roofGroups + ", gereken bildirim " + mission.requiredReports + ", köylü " + flood.rescuableCount + " + dekor " + flood.decorCount +
-             ", tahmini tam tur " + Mathf.RoundToInt(flood.estimatedTourSeconds) + " sn");
+             ", tahmini tam tur " + Mathf.RoundToInt(flood.estimatedTourSeconds) + " sn, silinen arkadaş figürü " + flood.friendPeopleRemoved + ", sahnede kalan " + flood.friendPeopleLeft);
 
         EditorSceneManager.MarkSceneDirty(scene);
         if (!EditorSceneManager.SaveScene(scene)) throw new Exception("Sahne kaydedilemedi: " + SVBuild.ScenePath);
