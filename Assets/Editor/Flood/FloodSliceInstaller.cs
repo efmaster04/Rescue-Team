@@ -15,13 +15,20 @@ public struct FloodSliceInstallResult
     public GameObject boat, director, villagers;          // villagers: Flood_Koyluler (başarısızsa null)
     public Vector3 mooring;
     public bool villagersOk; public string failReason;
-    public int groupCount, rescuableCount, decorCount, friendPeopleDisabled, visibleGroups;
+    public int groupCount, rescuableCount, decorCount, visibleGroups;
+    /// friendPeopleRemoved: bu kurulumda sahneden silinen arkadaş figürü; friendPeopleLeft: kurulumdan sonra sahnede kalan (başarıda 0).
+    public int friendPeopleRemoved, friendPeopleLeft;
+    /// layoutPoints: plana giren kişi noktası; layoutFromBaked: noktalar pişmiş veriden (FloodFriendPoints); bakeNote: pişmiş veri yazıldı / uyuşmadı notu ("" = değişmedi).
+    public int layoutPoints; public bool layoutFromBaked; public string bakeNote;
+    /// Köylü köklerinin (kurtarılacak + dekor, kurulum sırası) konum ve yön bitlerinin FNV-1a özeti: iki kurulum aynıysa sapma tam 0.
+    public uint villagerHash;
     public float estimatedTourSeconds;
     public string report;
 }
 
 /// Sel ilk dilimini (bot + koltuk + yolcu çekirdeği + biniş noktası + köylüler + indirme noktaları + kurtarma yöneticisi + E hakemi)
-/// açık Sel sahnesine kurar. İdempotent; sahneyi KAYDETMEZ. Arkadaşın figür kökü yalnız köylüler yerleşince kapatılır.
+/// açık Sel sahnesine kurar. İdempotent; sahneyi KAYDETMEZ. Arkadaşın figürleri (PeopleAnimator kökü, ~217 figür) yalnız köylüler
+/// yerleşince sahneden SİLİNİR (kök nesneyle birlikte); noktaları önce FloodFriendPoints dosyasına pişirilir, sonraki kurulumlar oradan okur.
 public static class FloodSliceInstaller
 {
     public const string DirectorName = "Flood_Kurtarma";
@@ -38,17 +45,17 @@ public static class FloodSliceInstaller
     /// simulateVillagerFailure: test kancası (köylü adımı başarısız sayılır).
     public static FloodSliceInstallResult Install(Scene scene, ThirdPersonPlayer player, OrbitCamera orbit, bool simulateVillagerFailure = false)
     {
-        var res = new FloodSliceInstallResult { failReason = "" };
+        var res = new FloodSliceInstallResult { failReason = "", bakeNote = "" };
         var sb = new StringBuilder();
         var warnings = new List<string>();
         sb.AppendLine("SEL DİLİMİ KURULUMU — sahne '" + scene.name + "'" + (simulateVillagerFailure ? " (TEST: köylü adımı başarısız sayılacak)" : ""));
 
-        // (i) eskiler silinir; arkadaşın figür kökü açılır (önceki kurulum kapatmış olabilir)
+        // (i) eskiler silinir; arkadaşın figür kökü (varsa) açılır: eski kurulumlar kapatıyordu, başarısızlık yolunda açık kalmalı
         int removed = 0;
         foreach (var go in scene.GetRootGameObjects())
             if (System.Array.IndexOf(OwnedRootNames, go.name) >= 0) { Object.DestroyImmediate(go); removed++; }
         if (removed > 0) sb.AppendLine("Önceki kurulumdan silinen kök: " + removed);
-        var friendPeople = FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRoot);
+        FloodVillagerPlacer.ReadFriendPeople(scene, out GameObject friendRoot);
         if (friendRoot != null && !friendRoot.activeSelf) friendRoot.SetActive(true);
         Physics.SyncTransforms();
 
@@ -184,12 +191,36 @@ public static class FloodSliceInstaller
         if (player == null || orbit == null) warnings.Add("UYARI oyuncu / OrbitCamera verilmedi (oyuncu " + (player != null) + ", kamera " + (orbit != null) + ")");
         else if (hakem.playerInteraction == null) warnings.Add("UYARI oyuncuda PlayerInteraction yok");
 
-        // (ix) arkadaşın figürleri YALNIZ köylüler yerleştiyse kapatılır
+        // (ix) arkadaşın figürleri YALNIZ köylüler yerleştiyse silinir; noktaları önce pişirilir (pişirme doğrulanamazsa silinmez, kapatılır)
+        string removeLine = "sahnede arkadaş figürü yoktu";
         if (res.villagersOk)
         {
-            if (friendRoot != null) friendRoot.SetActive(false);
-            res.friendPeopleDisabled = plan.friendPeople;
+            var lay = plan.layout;
+            res.layoutPoints = lay.points.Count; res.layoutFromBaked = lay.fromBaked;
+            bool bakeOk = true;
+            if (lay.sceneFigures > 0 && lay.mismatch != null)
+            {
+                bakeOk = FloodFriendPoints.Save(lay.scenePoints, out string saveError);
+                if (bakeOk)
+                {
+                    res.bakeNote = lay.bakedExists ? "pişmiş veri GÜNCELLENDİ (taze figürlerle uyuşmuyordu: " + lay.mismatch + ")" : "pişmiş veri yazıldı (" + lay.sceneFigures + " nokta)";
+                    if (lay.bakedExists) warnings.Add("UYARI pişmiş figür noktaları taze figürlerle uyuşmuyordu (" + lay.mismatch + "); " + FloodFriendPoints.DataPath + " güncellendi, depoya işlenmeli");
+                    else sb.AppendLine("Pişmiş figür noktaları yazıldı: " + FloodFriendPoints.DataPath + " (" + lay.sceneFigures + " nokta); depoya işlenmeli");
+                }
+                else
+                {
+                    res.bakeNote = "pişmiş veri YAZILAMADI: " + saveError;
+                    warnings.Add("UYARI pişmiş figür noktaları yazılamadı (" + saveError + "); figürler SİLİNMEDİ, yalnız kapatıldı");
+                }
+            }
+            if (lay.sceneFigures > 0 || friendRoot != null)
+            {
+                if (bakeOk) removeLine = RemoveFriendPeople(scene, out res.friendPeopleRemoved);
+                else { if (friendRoot != null) friendRoot.SetActive(false); removeLine = "figürler silinmedi (kapatıldı)"; }
+            }
         }
+        res.friendPeopleLeft = FloodVillagerPlacer.CountFriendFigures(scene, out int animatorsLeft);
+        if (res.villagersOk && roster != null) res.villagerHash = VillagerHash(roster);
 
         // (x) rapor
         if (plan != null && !string.IsNullOrEmpty(plan.report)) sb.Append(plan.report.Replace("\r", "").TrimEnd('\n')).AppendLine();
@@ -212,14 +243,20 @@ public static class FloodSliceInstaller
             }
             res.estimatedTourSeconds = total;
             sb.AppendLine("Köylüler: " + res.rescuableCount + " kurtarılacak, " + res.groupCount + " grup (kıyıdan görünür " + res.visibleGroups + "), dekor " + res.decorCount +
-                          "; arkadaşın figür kökü " + (friendRoot != null ? "'" + friendRoot.name + "' kapatıldı (" + res.friendPeopleDisabled + " figür)" : "bulunamadı"));
+                          "; nokta kaynağı " + plan.layout.describe);
+            sb.AppendLine("Arkadaşın figürleri: " + removeLine + "; kurulumdan sonra sahnede figür " + res.friendPeopleLeft + ", PeopleAnimator " + animatorsLeft);
+            sb.AppendLine("Köylü kökleri özeti: " + (res.rescuableCount + res.decorCount) + " kök, konum+yön FNV-1a 0x" + res.villagerHash.ToString("X8", Inv) + " | " +
+                          string.Join(" ", roster.groups.SelectMany(g => g.members).Concat(roster.decor).Select(v => F3(v.transform.position.x) + "," + F3(v.transform.position.y) + "," + F3(v.transform.position.z) + "@" + F1(v.transform.eulerAngles.y))));
             sb.AppendLine("Tahmini tam tur: " + F0(total) + " sn (" + F1(total / 60f) + " dk), " + trips + " sefer, kapasite " + slots + ", seyir " + F0(CruiseSpeed) +
                           " m/s; Σ_g [sefer·(2·uzaklık/" + F0(CruiseSpeed) + ") + 0.6k + 2.5 + 0.5k + 3]");
         }
         else
         {
-            sb.AppendLine("HATA: köylüler kurulamadı: " + res.failReason + "; arkadaşın figürleri açık, görev telsiz yoluna döner" +
-                          (friendRoot != null ? " (figür kökü '" + friendRoot.name + "', " + friendPeople.Count + " figür, etkin " + friendRoot.activeInHierarchy + ")" : " (figür kökü bulunamadı)"));
+            sb.AppendLine("HATA: köylüler kurulamadı: " + res.failReason + "; " +
+                          (res.friendPeopleLeft > 0 && friendRoot != null
+                              ? "arkadaşın figürleri silinmedi (açık), görev telsiz yoluna döner (figür kökü '" + friendRoot.name + "', " + res.friendPeopleLeft + " figür, etkin " + friendRoot.activeInHierarchy + ")"
+                              : "sahnede arkadaş figürü YOK (figür kökü bulunamadı; önceki başarılı kurulum silmiş olabilir): telsiz yolunda bildirilecek grup kalmaz — " +
+                                "köylü prefab'larını düzeltip yeniden kurun ya da haritayı yeniden üretin (Rescue Team > Sel Vadisi > Haritayı Yeniden Üret ve Görevi Kur)"));
         }
         foreach (string w in warnings) sb.AppendLine(w);
         res.report = sb.ToString().Replace("\r\n", "\n");
@@ -297,6 +334,56 @@ public static class FloodSliceInstaller
         PrefabUtility.RecordPrefabInstancePropertyModifications(v);
         PrefabUtility.RecordPrefabInstancePropertyModifications(go.transform);
         return v;
+    }
+
+    /// Arkadaşın figürlerini sahneden siler: sahnedeki her PeopleAnimator için sözleşmedeki adı taşıyan kök nesne bütünüyle (figürler,
+    /// oturaklar, eşyalar), başka adlı kökte yalnız kişi kökleri ve bileşen. Dönüş: rapor metni (silinen sayılar; sahnede Renderer / Animator önce → sonra).
+    private static string RemoveFriendPeople(Scene scene, out int removedFigures)
+    {
+        removedFigures = 0;
+        Count(scene, out int r0, out int smr0, out int an0, out int tf0);
+        int partial = 0; var names = new List<string>();
+        foreach (var a in Object.FindObjectsByType<PeopleAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+        {
+            if (a == null || a.gameObject.scene != scene) continue;
+            if (a.people != null) foreach (var p in a.people) if (p != null && p.root != null) removedFigures++;
+            names.Add("'" + a.name + "'");
+            if (a.name == FloodSliceLayout.FriendPeopleRootName) Object.DestroyImmediate(a.gameObject);
+            else
+            {
+                if (a.people != null) foreach (var p in a.people) if (p != null && p.root != null) Object.DestroyImmediate(p.root.gameObject);
+                Object.DestroyImmediate(a);
+                partial++;
+            }
+        }
+        Count(scene, out int r1, out int smr1, out int an1, out int tf1);
+        return removedFigures + " figür SİLİNDİ (kök " + string.Join(", ", names) + (partial > 0 ? "; " + partial + " kökte yalnız kişiler ve bileşen silindi (ad sözleşmedeki değil)" : "") +
+               "); sahnede Renderer " + r0 + " → " + r1 + ", bunların SkinnedMeshRenderer'ı " + smr0 + " → " + smr1 + ", Animator " + an0 + " → " + an1 + ", Transform " + tf0 + " → " + tf1;
+    }
+
+    private static void Count(Scene scene, out int renderers, out int skinned, out int animators, out int transforms)
+    {
+        renderers = skinned = animators = transforms = 0;
+        foreach (var root in scene.GetRootGameObjects())
+        {
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true)) { renderers++; if (r is SkinnedMeshRenderer) skinned++; }
+            animators += root.GetComponentsInChildren<Animator>(true).Length;
+            transforms += root.GetComponentsInChildren<Transform>(true).Length;
+        }
+    }
+
+    /// Köylü köklerinin konum (x, y, z) ve dünya yönü (quaternion) float bitlerinin FNV-1a özeti (gruplar sırayla, sonra dekor).
+    public static uint VillagerHash(FloodVillagerRoster roster)
+    {
+        uint h = 2166136261u;
+        void Mix(float f) { foreach (byte b in System.BitConverter.GetBytes(f)) { h ^= b; h *= 16777619u; } }
+        foreach (var v in roster.groups.SelectMany(g => g.members).Concat(roster.decor))
+        {
+            if (v == null) { Mix(float.NaN); continue; }
+            Vector3 p = v.transform.position; Quaternion q = v.transform.rotation;
+            Mix(p.x); Mix(p.y); Mix(p.z); Mix(q.x); Mix(q.y); Mix(q.z); Mix(q.w);
+        }
+        return h;
     }
 
     private static bool NearDecor(FloodVillagerRoster roster, Vector3 p, float min)

@@ -100,6 +100,8 @@ public static class FloodSliceVerify
                 var mission = UnityEngine.Object.FindAnyObjectByType<SelVadisiMission>(FindObjectsInactive.Include);
                 var friends = UnityEngine.Object.FindObjectsByType<PeopleAnimator>(FindObjectsInactive.Include, FindObjectsSortMode.None);
                 int friendActive = friends.Count(f => f.gameObject.activeInHierarchy);
+                int friendFigures = FloodVillagerPlacer.CountFriendFigures(scene, out _);
+                bool friendRootObject = FloodSliceInstaller.FindInScene(scene, FloodSliceLayout.FriendPeopleRootName) != null;
                 int rescuables = roster != null ? roster.Rescuables.Count : 0, decor = roster != null && roster.decor != null ? roster.decor.Count(d => d != null) : 0;
                 int groups = roster != null && roster.groups != null ? roster.groups.Count : 0;
                 int required = mission != null ? mission.requiredReports : -1;
@@ -107,7 +109,7 @@ public static class FloodSliceVerify
                 bool missionScene = SelVadisiAutoSetup.IsMissionScene(), sliceInstalled = SelVadisiAutoSetup.IsFloodSliceInstalled();
                 Line("Kökler: " + FloodBoatSpec.RootName + " " + nBoat + ", " + FloodSliceInstaller.DirectorName + " " + nDir + ", " + FloodSliceInstaller.DropRootName + " " + nDrop + ", " +
                      FloodSliceInstaller.BoardingSpotName + " " + nSpot + ", " + FloodSliceLayout.VillagersRootName + " " + nVil);
-                Line("Köylü " + rescuables + ", grup " + groups + ", dekor " + decor + "; arkadaşın figür kökü " + friends.Length + " (etkin " + friendActive + "); requiredReports " + required +
+                Line("Köylü " + rescuables + ", grup " + groups + ", dekor " + decor + "; arkadaşın figür kökü " + friends.Length + " (etkin " + friendActive + ", figür " + friendFigures + "); requiredReports " + required +
                      "; director.roster " + (director != null && director.roster != null ? "dolu" : "boş") + "; IsMissionScene " + missionScene + ", IsFloodSliceInstalled " + sliceInstalled);
                 if (!expectFail)
                 {
@@ -116,7 +118,11 @@ public static class FloodSliceVerify
                     Check("E1 köylü 20, dekor 5-6, yönetici köylü kadrosuna bağlı",
                         roster != null && rescuables == FloodSliceLayout.RescuePeople && decor >= FloodSliceLayout.DecorPeopleMin && decor <= FloodSliceLayout.DecorPeopleMax && director != null && director.roster == roster,
                         "köylü " + rescuables + ", dekor " + decor);
-                    Check("E1 arkadaşın figür kökü kapalı", friends.Length >= 1 && friendActive == 0, friends.Length + " kök, etkin " + friendActive);
+                    Check("E1 sahnede arkadaşın figürü 0 (PeopleAnimator 0, '" + FloodSliceLayout.FriendPeopleRootName + "' kökü yok); pişmiş nokta dosyası var",
+                        friends.Length == 0 && friendFigures == 0 && !friendRootObject && FloodFriendPoints.Exists,
+                        "PeopleAnimator " + friends.Length + ", figür " + friendFigures + ", kök nesne " + (friendRootObject ? "DURUYOR" : "yok") + ", " + FloodFriendPoints.DataPath + " " + (FloodFriendPoints.Exists ? "var" : "YOK"));
+                    Check("E1 mission_setup_report.txt: \"Arkadaşın figürleri:\" satırı ve \"kurulumdan sonra sahnede figür 0, PeopleAnimator 0\"",
+                        setupReport.Split('\n').Any(l => l.StartsWith("Arkadaşın figürleri:", StringComparison.Ordinal) && l.Contains("kurulumdan sonra sahnede figür 0, PeopleAnimator 0")), "");
                     Check("E1 requiredReports == RequiredReports(grup sayısı)", mission != null && groups > 0 && required == FloodSliceLayout.RequiredReports(groups),
                         "requiredReports " + required + ", grup " + groups + ", beklenen " + FloodSliceLayout.RequiredReports(groups));
                     bool hasSlice = setupReport.Contains("Sel dilimi:") && setupReport.Contains("Grup tablosu") && setupReport.Contains("demire m (yön)") && setupReport.Contains("Tahmini tam tur");
@@ -128,15 +134,18 @@ public static class FloodSliceVerify
                 }
                 else
                 {
-                    Check("E1c figür kökü açık, Flood_Koyluler yok, SV_KurtarmaBotu ve Flood_Kurtarma var, director.roster boş",
-                        friends.Length >= 1 && friendActive == friends.Length && nVil == 0 && roster == null && nBoat == 1 && nDir == 1 && director != null && director.roster == null,
-                        "figür kökü " + friends.Length + " (etkin " + friendActive + "), köylü kökü " + nVil + ", bot " + nBoat + ", yönetici " + nDir);
+                    // Figürler ancak başarılı kurulumda silinir. Başarısız kurulumda: sahnede figür varsa (harita yeni üretilmiş) hepsi açık kalır;
+                    // yoksa (önceki başarılı kurulum silmiş) kurulum raporu bunu açıkça söylemelidir.
+                    bool friendsKept = friends.Length >= 1 ? friendActive == friends.Length && friendFigures > 0 : setupReport.Contains("sahnede arkadaş figürü YOK");
+                    Check("E1c figür kökü (varsa) açık ve figürler silinmemiş; yoksa rapor \"sahnede arkadaş figürü YOK\" der; Flood_Koyluler yok, SV_KurtarmaBotu ve Flood_Kurtarma var, director.roster boş",
+                        friendsKept && nVil == 0 && roster == null && nBoat == 1 && nDir == 1 && director != null && director.roster == null,
+                        "figür kökü " + friends.Length + " (etkin " + friendActive + ", figür " + friendFigures + "), köylü kökü " + nVil + ", bot " + nBoat + ", yönetici " + nDir);
                     Check("E1c requiredReports ∈ [4, 8] (telsiz yolu)", required >= 4 && required <= 8, "requiredReports " + required);
                     Check("E1c mission_setup_report.txt \"HATA: Sel dilimi köylüleri kurulamadı\" içerir", setupReport.Contains("HATA: Sel dilimi köylüleri kurulamadı"), "");
                     Check("E1c görev sahnesi ama dilim kurulu sayılmaz (AutoSetup yeniden kurmayı sorar)", missionScene && !sliceInstalled, "görev " + missionScene + ", dilim " + sliceInstalled);
                 }
                 foreach (string l in setupReport.Split('\n'))
-                    if (l.StartsWith("Görev:", StringComparison.Ordinal) || l.StartsWith("HATA", StringComparison.Ordinal) || l.StartsWith("Tahmini tam tur", StringComparison.Ordinal) || l.StartsWith("Köylüler:", StringComparison.Ordinal))
+                    if (l.StartsWith("Görev:", StringComparison.Ordinal) || l.StartsWith("HATA", StringComparison.Ordinal) || l.StartsWith("Tahmini tam tur", StringComparison.Ordinal) || l.StartsWith("Köylüler:", StringComparison.Ordinal) || l.StartsWith("Arkadaşın figürleri:", StringComparison.Ordinal))
                         Line("  kurulum raporu | " + l.TrimEnd());
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             }
