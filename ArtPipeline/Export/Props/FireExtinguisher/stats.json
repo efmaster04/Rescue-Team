@@ -1,0 +1,85 @@
+{
+  "geometry_sha256": "9ba3c76af2d01a4b238efaefd5d265d8975797e4b09fed20dbd518a68a5403a7",
+  "total_triangles": 1384,
+  "object_triangles": {
+    "SM_FireExtinguisher": 1384
+  },
+  "materials": {
+    "M_FireExtinguisher_Red": "#D9483B",
+    "M_FireExtinguisher_Black": "#1E1E22",
+    "M_FireExtinguisher_Metal": "#A8ADB5",
+    "M_FireExtinguisher_Cream": "#F2EDE0"
+  },
+  "height_m": 0.5,
+  "bounds_min_m": [
+    -0.08,
+    -0.08,
+    0.0
+  ],
+  "bounds_max_m": [
+    0.1245,
+    0.16,
+    0.5
+  ],
+  "grip_r_m": [
+    0.0,
+    0.087,
+    0.43
+  ],
+  "last_build": {
+    "geometry_sha256": "9ba3c76af2d01a4b238efaefd5d265d8975797e4b09fed20dbd518a68a5403a7",
+    "source_sha256": "b5ac3b4c94ec552c1b5967066dbc505e4a53fe8db868458dd165698f6c89b690",
+    "round": 1,
+    "triangles": 1384,
+    "render_seconds": 2.294,
+    "camera_render_seconds": {
+      "front": 1.854,
+      "side_left": 0.08,
+      "side_right": 0.074,
+      "three_quarter": 0.073,
+      "turnaround": 0.098,
+      "scale_with_crew": 0.115
+    },
+    "render_device": "BLENDER_WORKBENCH",
+    "total_build_seconds": 2.758
+  },
+  "build_history": [
+    {
+      "geometry_sha256": "9ba3c76af2d01a4b238efaefd5d265d8975797e4b09fed20dbd518a68a5403a7",
+      "source_sha256": "b5ac3b4c94ec552c1b5967066dbc505e4a53fe8db868458dd165698f6c89b690",
+      "round": 1,
+      "triangles": 1384,
+      "render_seconds": 2.195,
+      "camera_render_seconds": {
+        "front": 1.798,
+        "side_left": 0.075,
+        "side_right": 0.064,
+        "three_quarter": 0.069,
+        "turnaround": 0.084,
+        "scale_with_crew": 0.105
+      },
+      "render_device": "BLENDER_WORKBENCH",
+      "total_build_seconds": 2.708
+    },
+    {
+      "geometry_sha256": "9ba3c76af2d01a4b238efaefd5d265d8975797e4b09fed20dbd518a68a5403a7",
+      "source_sha256": "b5ac3b4c94ec552c1b5967066dbc505e4a53fe8db868458dd165698f6c89b690",
+      "round": 1,
+      "triangles": 1384,
+      "render_seconds": 2.294,
+      "camera_render_seconds": {
+        "front": 1.854,
+        "side_left": 0.08,
+        "side_right": 0.074,
+        "three_quarter": 0.073,
+        "turnaround": 0.098,
+        "scale_with_crew": 0.115
+      },
+      "render_device": "BLENDER_WORKBENCH",
+      "total_build_seconds": 2.758
+    }
+  ],
+  "fbx_sha256": {
+    "SM_FireExtinguisher.fbx": "2ab33cfec65390bab0e525a24726bf393b936376e1ba6955e4472f2162273ce3"
+  }
+}

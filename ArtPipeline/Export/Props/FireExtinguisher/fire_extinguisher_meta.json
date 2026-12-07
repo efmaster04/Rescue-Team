@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "name": "SM_FireExtinguisher",
+  "file": "SM_FireExtinguisher.fbx",
+  "units": "meters",
+  "coordinates": {
+    "up": "+Z",
+    "forward": "-Y",
+    "left": "+X",
+    "right": "-X"
+  },
+  "pivot_m": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "pivot_note": "Bottom-center of extinguisher base (Z=0).",
+  "dimensions_m": {
+    "width_x": 0.2045,
+    "depth_y": 0.24,
+    "height_z": 0.5,
+    "body_diameter_m": 0.16,
+    "body_height_m": 0.36,
+    "handle_length_m": 0.185
+  },
+  "bounds_min_m": [
+    -0.08,
+    -0.08,
+    0.0
+  ],
+  "bounds_max_m": [
+    0.1245,
+    0.16,
+    0.5
+  ],
+  "grips": {
+    "Grip_R": {
+      "position_m": [
+        0.0,
+        0.087,
+        0.43
+      ],
+      "parent": "SM_FireExtinguisher",
+      "note": "Single-hand right-hand hold point at midpoint of lower carry handle (Y 0.014..0.160)."
+    }
+  },
+  "materials": {
+    "M_FireExtinguisher_Red": "#D9483B",
+    "M_FireExtinguisher_Black": "#1E1E22",
+    "M_FireExtinguisher_Metal": "#A8ADB5",
+    "M_FireExtinguisher_Cream": "#F2EDE0"
+  },
+  "triangles": 1384,
+  "vertices": 720,
+  "unity_import": {
+    "scale_factor": 1,
+    "bake_axis_conversion": false,
+    "color_note": "Hex sRGB -> linear Base Color -> unchanged FBX DiffuseColor; Linear URP."
+  },
+  "geometry_sha256": "9ba3c76af2d01a4b238efaefd5d265d8975797e4b09fed20dbd518a68a5403a7",
+  "source_sha256": "b5ac3b4c94ec552c1b5967066dbc505e4a53fe8db868458dd165698f6c89b690"
+}
