@@ -1,0 +1,456 @@
+{
+  "asset": "YanginApartman",
+  "variant": "B",
+  "units": "meters",
+  "geometry_sha256": "aa4da98fd1c1d9295529c6795e6da08c4d8598208204d44d45bc8d5960a3b616",
+  "dimensions": {
+    "name": "B",
+    "outer": 0.25,
+    "inner": 0.15,
+    "slab": 0.25,
+    "room_w": 4.5,
+    "well_w": 3.2,
+    "front_d": 4.5,
+    "stair_deg": 30.0,
+    "escape_deg": 32.0,
+    "roof_deg": 20.0,
+    "door_w": 1.1,
+    "door_h": 2.05,
+    "entry_w": 1.6,
+    "entry_h": 2.1,
+    "exit_w": 1.0,
+    "balcony_door_w": 1.0,
+    "balcony_w": 2.4,
+    "balcony_d": 1.2,
+    "balcony_rail": 0.8,
+    "balcony_x": 4.0,
+    "escape_flight": 0.9,
+    "escape_door_landing": 1.3,
+    "escape_mid_landing": 1.0,
+    "escape_out": 1.9,
+    "trampoline": [
+      -4.0,
+      -2.9
+    ],
+    "trampoline_d": 3.0,
+    "trampoline_h": 0.8,
+    "sidewalk": 5.0,
+    "road": 7.0,
+    "curb": 0.12,
+    "play_x": [
+      -13.0,
+      14.0
+    ],
+    "play_y0": -12.0,
+    "play_back": 2.0,
+    "step": 3.2,
+    "corridor": 2.4,
+    "rear": 4.4,
+    "flight": 1.5,
+    "risers": 9,
+    "half": 1.6,
+    "well": 1.6,
+    "room0": 1.75,
+    "room1": 6.25,
+    "W": 6.5,
+    "D": 12.1,
+    "cor0": 4.9,
+    "cor1": 7.3,
+    "rear0": 7.45,
+    "back": 11.85,
+    "run": 2.7713,
+    "stair1": 10.0713,
+    "landing": 1.7787,
+    "riser": 0.1778,
+    "tread": 0.3079,
+    "ceil": 2.95,
+    "mid": 6.1,
+    "esc_run": 2.5605,
+    "esc0": 5.45,
+    "esc1": 6.75,
+    "esc2": 9.3105,
+    "esc3": 10.3105,
+    "eaves": 12.8,
+    "ridge": 15.002,
+    "play_y1": 14.1
+  },
+  "modules": {
+    "Shell_F0": {
+      "fbx": "SM_YanginApartman_Shell_F0.fbx",
+      "triangles": 1452,
+      "objects": {
+        "SM_YanginApartman_Shell_F0": {
+          "triangles": 1452,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 0
+        }
+      }
+    },
+    "Facade": {
+      "fbx": "SM_YanginApartman_Facade.fbx",
+      "triangles": 9885,
+      "objects": {
+        "SM_YanginApartman_Facade_F0": {
+          "triangles": 2007,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 0
+        },
+        "SM_YanginApartman_Facade_F1": {
+          "triangles": 2506,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 1
+        },
+        "SM_YanginApartman_Facade_F2": {
+          "triangles": 2862,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 2
+        },
+        "SM_YanginApartman_Facade_F3": {
+          "triangles": 2510,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 3
+        }
+      }
+    },
+    "Shell_F1": {
+      "fbx": "SM_YanginApartman_Shell_F1.fbx",
+      "triangles": 2128,
+      "objects": {
+        "SM_YanginApartman_Shell_F1": {
+          "triangles": 2128,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 1
+        }
+      }
+    },
+    "Shell_F2": {
+      "fbx": "SM_YanginApartman_Shell_F2.fbx",
+      "triangles": 2270,
+      "objects": {
+        "SM_YanginApartman_Shell_F2": {
+          "triangles": 2270,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 2
+        }
+      }
+    },
+    "Shell_F3": {
+      "fbx": "SM_YanginApartman_Shell_F3.fbx",
+      "triangles": 444,
+      "objects": {
+        "SM_YanginApartman_Shell_F3": {
+          "triangles": 444,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 3
+        }
+      }
+    },
+    "Roof": {
+      "fbx": "SM_YanginApartman_Roof.fbx",
+      "triangles": 4426,
+      "objects": {
+        "SM_YanginApartman_Roof": {
+          "triangles": 4426,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 4
+        }
+      }
+    },
+    "Stairs": {
+      "fbx": "SM_YanginApartman_Stairs.fbx",
+      "triangles": 938,
+      "objects": {
+        "SM_YanginApartman_Stairs_F0": {
+          "triangles": 420,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 0
+        },
+        "SM_YanginApartman_Stairs_F1": {
+          "triangles": 400,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 1
+        },
+        "SM_YanginApartman_Stairs_F2": {
+          "triangles": 118,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 2
+        }
+      }
+    },
+    "FireEscape": {
+      "fbx": "SM_YanginApartman_FireEscape.fbx",
+      "triangles": 3372,
+      "objects": {
+        "SM_YanginApartman_FireEscape_F1": {
+          "triangles": 1076,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 1
+        },
+        "SM_YanginApartman_FireEscape_F2": {
+          "triangles": 1152,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 2
+        },
+        "SM_YanginApartman_FireEscape_F3": {
+          "triangles": 1144,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": 3
+        }
+      }
+    },
+    "Street": {
+      "fbx": "SM_YanginApartman_Street.fbx",
+      "triangles": 5896,
+      "objects": {
+        "SM_YanginApartman_Street": {
+          "triangles": 5896,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        }
+      }
+    },
+    "Backdrop": {
+      "fbx": "SM_YanginApartman_Backdrop.fbx",
+      "triangles": 29550,
+      "objects": {
+        "SM_YanginApartman_Backdrop_Left": {
+          "triangles": 6214,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        },
+        "SM_YanginApartman_Backdrop_Right": {
+          "triangles": 3808,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        },
+        "SM_YanginApartman_Backdrop_Opposite": {
+          "triangles": 9672,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        },
+        "SM_YanginApartman_Backdrop_Far": {
+          "triangles": 9856,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        }
+      }
+    },
+    "Door": {
+      "fbx": "SM_YanginApartman_Door.fbx",
+      "triangles": 280,
+      "objects": {
+        "SM_YanginApartman_Door_Room": {
+          "triangles": 72,
+          "pivot_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        },
+        "SM_YanginApartman_Door_Entry": {
+          "triangles": 72,
+          "pivot_m": [
+            2.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        },
+        "SM_YanginApartman_Door_Exit": {
+          "triangles": 52,
+          "pivot_m": [
+            4.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        },
+        "SM_YanginApartman_Door_Balcony": {
+          "triangles": 84,
+          "pivot_m": [
+            6.0,
+            0.0,
+            0.0
+          ],
+          "floor": null
+        }
+      }
+    }
+  },
+  "materials": {
+    "M_YA_PlasterOrange": "#C27753",
+    "M_YA_PlasterOrangeDark": "#AF6242",
+    "M_YA_PlasterCream": "#E3CDA9",
+    "M_YA_PlasterCreamDark": "#D0B48E",
+    "M_YA_PlasterOchre": "#DAAE74",
+    "M_YA_PlasterSand": "#DCC7A4",
+    "M_YA_PlasterRose": "#CB8D70",
+    "M_YA_Stone": "#D0BC9E",
+    "M_YA_StoneDark": "#B39C82",
+    "M_YA_Brick": "#BD866A",
+    "M_YA_Roof1": "#B4694B",
+    "M_YA_Roof2": "#C27A58",
+    "M_YA_Roof3": "#9A573E",
+    "M_YA_Shutter": "#46684C",
+    "M_YA_ShutterDark": "#34503B",
+    "M_YA_ShutterBrown": "#75573F",
+    "M_YA_Iron": "#3D3F46",
+    "M_YA_IronLight": "#565A63",
+    "M_YA_Wood": "#8E6545",
+    "M_YA_WoodDark": "#644836",
+    "M_YA_AwningRed": "#CC5E4C",
+    "M_YA_AwningWhite": "#F4E8D2",
+    "M_YA_AwningTeal": "#4E8E85",
+    "M_YA_Glass": "#A9CBD4",
+    "M_YA_GlassDark": "#46535C",
+    "M_YA_Curtain": "#EFE3CD",
+    "M_YA_LampGlass": "#FFE2A6",
+    "M_YA_Cobble1": "#A3907E",
+    "M_YA_Cobble2": "#9A8776",
+    "M_YA_Cobble3": "#AC9986",
+    "M_YA_Cobble4": "#8F7D6D",
+    "M_YA_Pave1": "#C3B09A",
+    "M_YA_Pave2": "#BAA691",
+    "M_YA_Pave3": "#CBB9A3",
+    "M_YA_Curb": "#D6C8B2",
+    "M_YA_Soil": "#6B4C36",
+    "M_YA_Grass": "#94A066",
+    "M_YA_Leaf": "#749A4C",
+    "M_YA_LeafLight": "#8FB05C",
+    "M_YA_LeafDark": "#5A7D44",
+    "M_YA_Trunk": "#7C5536",
+    "M_YA_Terracotta": "#BE7350",
+    "M_YA_Flower": "#DB5A52",
+    "M_YA_ClothBlue": "#4F7FA8",
+    "M_YA_ClothYellow": "#E8BC52",
+    "M_YA_ClothPink": "#DE8078",
+    "M_YA_ClothWhite": "#F3EBDC",
+    "M_YA_Hydrant": "#C8443A",
+    "M_YA_Hill": "#B7A98B",
+    "M_YA_Steel": "#A9ACAE",
+    "M_YA_BinGreen": "#48705A",
+    "M_YA_WallSalon": "#E8CFA6",
+    "M_YA_WallBed": "#B9CCC8",
+    "M_YA_WallHall": "#EDE1CB",
+    "M_YA_WallHallLow": "#A8B398",
+    "M_YA_Trim": "#F6EBD6",
+    "M_YA_Ceiling": "#F3E9D7",
+    "M_YA_WoodFloor1": "#B99270",
+    "M_YA_WoodFloor2": "#AC8564",
+    "M_YA_BedFloor1": "#A5866A",
+    "M_YA_BedFloor2": "#9A7B60",
+    "M_YA_TileA": "#E2D0B2",
+    "M_YA_TileB": "#CFA788",
+    "M_YA_StairTop": "#D8C4A4",
+    "M_YA_StairRiser": "#C0A88A",
+    "M_YA_WallCut": "#6B5648",
+    "M_YA_ClosedCut": "#9C8C7C",
+    "M_YA_DoorGreen": "#5F7348",
+    "M_YA_DoorWood": "#9C6C49",
+    "M_YA_DoorExit": "#B4584A"
+  },
+  "glass_alpha": {
+    "M_YA_Glass": 0.38
+  },
+  "soot_variants": {
+    "M_YA_WallSalon": "#6A5B4B",
+    "M_YA_WallBed": "#565B59",
+    "M_YA_WallHall": "#6D6457",
+    "M_YA_WallHallLow": "#4E5145",
+    "M_YA_Trim": "#716759",
+    "M_YA_Ceiling": "#4A443D",
+    "M_YA_WoodFloor1": "#5A4431",
+    "M_YA_WoodFloor2": "#4F3B2A",
+    "M_YA_BedFloor1": "#4F3E30",
+    "M_YA_BedFloor2": "#473729",
+    "M_YA_DoorWood": "#3E2C20",
+    "M_YA_PlasterCream": "#8A7761",
+    "M_YA_PlasterOrange": "#77432C"
+  },
+  "notes": [
+    "Bütün modüller dünya orijininde yerleşir; Door kanatları hariç (menteşe pivotlu, yerleşim markers.json/doors).",
+    "Kesit görünümü: floor > oyuncu katı olan objeler gizlenir (markers.json/floor_objects); bir katın tavanı üst katın objesindedir.",
+    "soot_variants: aynı materyal slot'una basılacak isli/yanık renk; geometri değişmez."
+  ]
+}
