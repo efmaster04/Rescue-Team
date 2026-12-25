@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using RescueHazards;
 using UnityEngine;
 
 // U4 (kullanıcı kararı "Hırsızlar", 2026-10-19): oyuncu savunması. Girdi PlayerInputReader'dan gelir (sol tık, sağ tık, Q).
@@ -18,6 +19,7 @@ using UnityEngine;
 //    U4c: nişan alırken HUD'da ekran ortasında nişangah, gövde kameraya döner; hedef kameranın merkez ışınının çarptığı nokta
 //    (yoksa 20 m ilerisi), eşya throwSpeed ile o noktaya düşecek şekilde balistik fırlatılır (menzil dışı → 45°).
 //  - Q: Whistle_Blow; blow_frames başında (kare 15) whistleRadius içindeki hırsızlar fearSeconds korkup kamyonete kaçar. Bekleme whistleCooldown.
+//  - Elde kullanılabilir alet (IHeldTool, yangın tüpü) varken sol tık basılı = aleti kullan; yumruk ve dalış yok.
 //  - Sedye / sırtta hasta / kangal / halatta: saldırı ve düdük yok (en sade). Yerdeyken / kontrol yokken de yok.
 public class PlayerCombat : MonoBehaviour
 {
@@ -83,6 +85,15 @@ public class PlayerCombat : MonoBehaviour
     // U4b tanı: son saldırıda yüz hangi yöne çevrildi (kamera / hedef hırsız)
     public string LastFacing { get; private set; } = "";
 
+    // Elde kullanılan alet: şu an kullanılıyor mu, son kullanımda verilen nişan ışını
+    public bool UsingTool { get { return activeTool != null; } }
+    public Vector3 ToolOrigin { get; private set; }
+    public Vector3 ToolDirection { get; private set; } = Vector3.forward;
+    private IHeldTool activeTool;
+    private bool toolHeld;               // sol tık basılı (alet için)
+    private bool toolCommanded;          // bu kare için UseTool dışarıdan çağrıldı, yerel girdi onu ezmez
+    private PlayerInputReader inputReader;
+
     private readonly HashSet<Thief> tackleHit = new HashSet<Thief>();
     // Sağ tık basışında elde fırlatılabilir eşya vardı: tuş basılı kaldıkça nişan (meşgulken basıldıysa eylem bitince başlar)
     private bool aimIntent;
@@ -91,6 +102,7 @@ public class PlayerCombat : MonoBehaviour
     {
         if (player == null) player = GetComponent<ThirdPersonPlayer>();
         if (crew == null) crew = GetComponent<CrewAnimation>();
+        inputReader = GetComponent<PlayerInputReader>();
         if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
         audioSource.playOnAwake = false;
         audioSource.spatialBlend = 1f;
@@ -105,7 +117,15 @@ public class PlayerCombat : MonoBehaviour
     {
         get
         {
-            return player != null && settings != null && player.HasControl && !player.IsDown && player.Rope == null
+            return settings != null && HandsReady;
+        }
+    }
+    // CanAct'in ThiefSettings istemeyen kısmı: hırsızsız bölümde de alet kullanılabilir
+    private bool HandsReady
+    {
+        get
+        {
+            return player != null && player.HasControl && !player.IsDown && player.Rope == null
                 && player.HeldStretcher == null && player.Piggyback == null && player.HeldCoil == null && !Busy;
         }
     }
@@ -113,11 +133,23 @@ public class PlayerCombat : MonoBehaviour
     // Ofis-garaj: elde dış eşya (HeldProp, CarryableItem köprüsü) de fırlatılır.
     public bool CanThrow { get { return CanAct && HasThrowable; } }
     // Elde tek elle fırlatılabilir eşya (valiz / hasta eşyası; garajda dış eşya) var mı (koni ve ekipman değil)
-    public bool HasThrowable { get { return player != null && ((player.HeldValuable != null && player.HeldValuable.kind != LootKind.Equipment) || player.HeldProp != null); } }
+    public bool HasThrowable { get { return player != null && ((player.HeldValuable != null && player.HeldValuable.kind != LootKind.Equipment) || (player.HeldProp != null && (player.HeldTool == null || player.HeldTool.AllowThrow))); } }
+    // Eldeki alet şu an kullanılabilir mi
+    public bool CanUseTool { get { return HandsReady && !Aiming && player.HeldTool != null && player.MotionOverride == null; } }
     public bool CanWhistle { get { return CanAct && !Aiming && WhistleReady; } }
+
+    private void OnDisable()
+    {
+        toolHeld = false;
+        toolCommanded = false;
+        StopTool();
+    }
 
     private void Update()
     {
+        // Sol tık bırakıldı mı: basışı Attack bildirir, sürdüğünü girdi okuyucusunun eylemi söyler. Okuyucu kapalıysa
+        // (test, ileride uzak oyuncu) SetToolHeld belirler.
+        if (toolHeld && inputReader != null && inputReader.isActiveAndEnabled && !inputReader.AttackAction.IsPressed()) toolHeld = false;
         // Nişan alırken eşya elden gittiyse (hırsız kaptı / düştü) ya da kontrol kaybolduysa nişan biter
         if (Aiming && (player == null || (player.HeldValuable == null && player.HeldProp == null) || player.IsDown || player.HeldStretcher != null))
         {
@@ -126,9 +158,15 @@ public class PlayerCombat : MonoBehaviour
         }
     }
 
-    // Sol tık: koşuyorsa (eğik değilken) tackle, değilse yumruk.
+    // Sol tık: elde alet varsa onu kullanmaya başlar; koşuyorsa (eğik değilken) tackle, değilse yumruk.
     public bool Attack()
     {
+        if (player != null && player.HeldTool != null)
+        {
+            if (!CanUseTool) { Rejected++; LastRejectReason = RejectReason(); return false; }
+            toolHeld = true;
+            return true;
+        }
         if (!CanAttack) { Rejected++; LastRejectReason = RejectReason(); return false; }
         bool running = !player.IsCrouching && player.RunHeld && player.HorizontalVelocity.magnitude > 1.5f;
         if (running && Time.time >= TackleReadyAt) { FaceForAttack(); StartCoroutine(TackleRoutine()); return true; }
@@ -161,6 +199,42 @@ public class PlayerCombat : MonoBehaviour
         SetThrowHeld(held && aimIntent);
     }
 
+    // Alet tuşunun basılı durumunu doğrudan verir (girdi okuyucusu olmayan oyuncu için).
+    public void SetToolHeld(bool held) { toolHeld = held; }
+
+    // Eldeki aleti bir kare kullanır. Alet durumunu değiştiren tek yol budur (ileride ağ komutu).
+    // Çağrı bir sonraki LateUpdate'e kadar geçerlidir; sürmesi için her kare yinelenir.
+    public void UseTool(bool held, Vector3 origin, Vector3 direction, float dt)
+    {
+        toolCommanded = true;
+        var tool = held && CanUseTool ? player.HeldTool : null;
+        if (activeTool != null && activeTool != tool) StopTool();
+        if (tool == null) return;
+        activeTool = tool;
+        ToolOrigin = origin;
+        ToolDirection = direction;
+        tool.Use(true, origin, direction, dt);
+    }
+
+    private void StopTool()
+    {
+        if (activeTool == null) return;
+        var tool = activeTool;
+        activeTool = null;
+        // Alet sahneden silinmiş olabilir
+        if (!(tool is Object o) || o != null) tool.Use(false, ToolOrigin, ToolDirection, 0f);
+    }
+
+    // Işın el hizasından çıkar (menzil elden sayılır) ve nişangâhın gösterdiği noktaya gider. Nokta elin yanında ya da gerisindeyse
+    // (kamera ile oyuncu arasında bir şey varsa) kameranın baktığı yön kullanılır.
+    private void ToolRay(out Vector3 origin, out Vector3 direction)
+    {
+        Vector3 look = player.cameraTransform != null ? player.cameraTransform.forward : player.transform.forward;
+        origin = player.GetHandPoint(player.transform.position + look);
+        Vector3 to = AimPoint() - origin;
+        direction = to.magnitude > 0.5f && Vector3.Angle(to, look) < 45f ? to.normalized : look.normalized;
+    }
+
     // Test: beklemeleri sıfırla (önceki fazın düdük / tackle beklemesi yeni testi engellemesin)
     public void ResetCooldownsForTest()
     {
@@ -173,7 +247,6 @@ public class PlayerCombat : MonoBehaviour
     private string RejectReason()
     {
         if (player == null) return "oyuncu yok";
-        if (settings == null) return "ayar yok";
         if (!player.HasControl) return "kontrol yok";
         if (player.IsDown) return "yerde";
         if (player.Rope != null) return "halatta";
@@ -182,6 +255,8 @@ public class PlayerCombat : MonoBehaviour
         if (player.HeldCoil != null) return "kangal elde";
         if (Busy) return "eylem sürüyor";
         if (Aiming) return "nişan alınıyor";
+        if (player.HeldTool != null && player.MotionOverride != null) return "hareket kipi sürüyor";
+        if (settings == null) return "ayar yok";
         return "?";
     }
 
@@ -326,6 +401,7 @@ public class PlayerCombat : MonoBehaviour
     public void CancelAim()
     {
         aimIntent = false;
+        toolHeld = false; // UI açılınca alet de bırakılır
         if (!Aiming) return;
         Aiming = false;
         if (crew != null) crew.ReleaseAction();
@@ -410,10 +486,22 @@ public class PlayerCombat : MonoBehaviour
     // LateUpdate: ThirdPersonPlayer.Update'ten sonra, LootItem.LateUpdate'ten (sıra 60) önce → eşya elde doğru yerde kalır.
     private void LateUpdate()
     {
-        if (!Aiming || player == null) return;
-        Vector3 look = player.cameraTransform != null ? Flat(player.cameraTransform.forward) : Vector3.zero;
-        if (look.sqrMagnitude < 1e-4f) return;
-        player.transform.rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+        if (player == null) return;
+        bool commanded = toolCommanded;
+        toolCommanded = false;
+        bool usingTool = !commanded && toolHeld && CanUseTool;
+        if (Aiming || usingTool)
+        {
+            Vector3 look = player.cameraTransform != null ? Flat(player.cameraTransform.forward) : Vector3.zero;
+            if (look.sqrMagnitude >= 1e-4f) player.transform.rotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+        }
+        if (usingTool)
+        {
+            ToolRay(out Vector3 origin, out Vector3 direction);
+            UseTool(true, origin, direction, Time.deltaTime);
+            toolCommanded = false;
+        }
+        else if (!commanded || !CanUseTool || player.HeldTool != activeTool) StopTool();
     }
 
     // U4c tanı: son nişan hedefi (dünya noktası), ışının çarptığı şey ("<collider adı>" / "boşluk 20 m") ve yay ("alçak" / "45°")
@@ -444,6 +532,7 @@ public class PlayerCombat : MonoBehaviour
             if (h.collider.transform.IsChildOf(player.transform)) continue; // kendi gövdesi
             var held = player.HeldValuable;
             if (held != null && h.collider.transform.IsChildOf(held.transform)) continue;
+            if (player.HeldProp is Component prop && prop != null && h.collider.transform.IsChildOf(prop.transform)) continue;
             best = h.distance;
             point = h.point;
             hitName = h.collider.transform.root.name + "/" + h.collider.name;

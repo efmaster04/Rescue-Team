@@ -33,6 +33,7 @@ namespace RescueHazards
         public IReadOnlyList<ISuppressible> Targets => targets; // düğüm sırasıyla
         public IReadOnlyList<IFireNodeView> Views => views;     // düğüm sırasıyla
         public SmokeVolume Smoke { get; private set; }
+        public FlameVolume Flames { get; private set; }
 
         // Editörde bileşen eklenince çalışır; sahne kurucusunun AddComponent'i de bunu tetikler
         private void Reset() => EnsureMaterials();
@@ -108,6 +109,9 @@ namespace RescueHazards
             Smoke = GetComponent<SmokeVolume>();
             if (Smoke == null) Smoke = gameObject.AddComponent<SmokeVolume>();
             Smoke.Bind(this);
+            Flames = GetComponent<FlameVolume>();
+            if (Flames == null) Flames = gameObject.AddComponent<FlameVolume>();
+            Flames.Bind(this);
 
             Sim = new FireSim(graph, settings, seed, doorsOpenAtStart);
             if (igniteOnStart) Ignite(string.IsNullOrEmpty(startNodeId) ? graph.StartNodeId : startNodeId);

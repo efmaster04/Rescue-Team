@@ -93,6 +93,7 @@ public static class YanginVerify
         CheckModules(meta, data);
         CheckGeometry(data);
         CheckMarkers();
+        CheckExtinguishers();
         CheckWalks();
     }
 
@@ -234,6 +235,31 @@ public static class YanginVerify
             Check(level.markersRoot.Find(n) != null, "işaret " + n);
         var spawn = level.markersRoot.Find("PlayerSpawn");
         Check(spawn.forward.z < -0.99f, "PlayerSpawn binaya bakıyor");
+    }
+
+    // Tüpler zeminde, dik, duvara ve kapı geçidine girmeden durur
+    private static void CheckExtinguishers()
+    {
+        var level = GameObject.Find(YanginSceneBuilder.LevelName).transform;
+        Check(level.GetComponent<RescueHazards.HazardRegistrar>() != null, "bölüm kökünde HazardRegistrar var");
+        var props = level.Find(YanginSceneBuilder.PropsName);
+        var tools = props.GetComponentsInChildren<RescueHazards.Extinguisher>();
+        Check(tools.Length == YanginSceneBuilder.ExtinguisherCount, "tüp sayısı " + tools.Length);
+        foreach (var tool in tools)
+        {
+            var box = tool.GetComponent<BoxCollider>();
+            Vector3 center = tool.transform.TransformPoint(box.center), half = box.size * 0.5f;
+            box.enabled = false;
+            Physics.SyncTransforms();
+            bool free = !Physics.CheckBox(center + Vector3.up * 0.01f, new Vector3(half.x, half.y - 0.01f, half.z), tool.transform.rotation, ~0, QueryTriggerInteraction.Ignore);
+            bool floor = Physics.Raycast(tool.transform.position + Vector3.up * 0.3f, Vector3.down, out RaycastHit hit, 0.6f) && Mathf.Abs(hit.point.y - tool.transform.position.y) < 0.01f;
+            // Modelin görünen sınırı collider ile aynı mı (eksen dönüşü bozulursa ayrılır)
+            var seen = tool.GetComponentInChildren<Renderer>().bounds;
+            box.enabled = true;
+            Physics.SyncTransforms();
+            bool upright = Vector3.Distance(seen.center, box.bounds.center) < 0.06f && Vector3.Distance(seen.size, box.bounds.size) < 0.1f;
+            Check(free && floor && upright, tool.name + " " + ToBlender(tool.transform.position).ToString("F2") + ": boş yerde " + free + ", zemin " + floor + ", model dik " + upright);
+        }
     }
 
     private static void CheckRooms(Transform root, int expected, string label)
@@ -385,6 +411,13 @@ public static class YanginVerify
             Walk("2. kat -> sokak, yangın merdiveni" + s, EscapeDown(), speed);
             Walk("sokak -> 2. kat, yangın merdiveni" + s, Reversed(EscapeDown()), speed);
         }
+        // Merdiven turu kapıların başlangıç durumuyla yürünür; oda turu için kapalı kapılar açılır (sahne kaydedilmez)
+        foreach (var door in GameObject.Find(YanginSceneBuilder.LevelName).GetComponentsInChildren<RescueHazards.HazardDoor>())
+        {
+            door.SetOpen(true);
+            door.Snap();
+        }
+        Physics.SyncTransforms();
         for (int f = 0; f < 3; f++)
         {
             float z = f * 3.2f;
@@ -475,6 +508,7 @@ public static class YanginVerify
         var player = GameObject.Find(YanginSceneBuilder.PlayerName).GetComponent<ThirdPersonPlayer>();
         var orbit = UnityEngine.Object.FindAnyObjectByType<OrbitCamera>();
         player.GetComponent<PlayerInputReader>().enabled = false; // girdiyi test verir
+        player.GetComponent<RescueHazards.PlayerHazardSensor>().enabled = false; // bu tur geçitleri ölçer; duman hasarı YanginPlayVerify'da
         for (int i = 0; i < 30; i++) yield return null;
         if (!shotsOnly)
         {

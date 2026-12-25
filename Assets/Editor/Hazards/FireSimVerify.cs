@@ -159,7 +159,7 @@ public static class FireSimVerify
 
     // ---- Bina ----
 
-    static string MarkersJson()
+    internal static string MarkersJson()
     {
         // Asset henüz projeye alınmadıysa sanat worktree'sindeki aynı dosya okunur
         string[] paths =
@@ -257,11 +257,24 @@ public static class FireSimVerify
             Check(standing && kind == EnvDamage.Smoke && dps > 0f, $"ayakta duman hasarı {dps:F1}/sn (duman {runner.Sim.Smoke(15):F2})");
             Check(!crouched && !outside, "eğilen oyuncu ve dışarısı güvende");
 
+            // Alev teması: ayakta (baş ~1,38 m) ve eğik (~0,9 m) yanar, 2 m ötede ve alt/üst katta yanmaz
+            Vector3 At(float x, float h) => existing.position + new Vector3(x, h, 0f);
+            float Burned(Vector3 head) => runner.Flames.Sample(head, out var k, out float rate) && k == EnvDamage.Fire ? rate : 0f;
+            float full = runner.Sim.Settings.flameDamagePerSecond * runner.Sim.Burn(15);
+            Check(full > 20f && Mathf.Approximately(Burned(At(0f, 1.38f)), full) && Mathf.Approximately(Burned(At(0.9f, 0.9f)), full),
+                $"alevin içinde ayakta ve eğik hasar {Burned(At(0f, 1.38f)):F1}/sn (alev {runner.Sim.Burn(15):F2})");
+            Check(Burned(At(1.1f, 1.38f)) == 0f && Burned(At(2f, 1.38f)) == 0f, "1,1 m ve 2 m ötede alev hasarı yok");
+            Check(Burned(At(0f, 1.38f - 3.2f)) == 0f && Burned(At(0f, 1.38f + 3.2f)) == 0f, "alt ve üst katta alev hasarı yok");
+            Check(root.GetComponentsInChildren<IHazardVolume>(true).Count(v => ReferenceEquals(v, runner.Flames)) == 1, "HazardRegistrar'ın taramasında alev hacmi bulunuyor");
+
             var target = existing.GetComponent<FireNodeTarget>();
             bool burningBefore = target.IsBurning;
             target.Suppress(10f);
             runner.Sim.Step();
             Check(burningBefore && !target.IsBurning, "ISuppressible düğümü söndürdü");
+            Check(Burned(At(0f, 1.38f)) == 0f, "sönünce alev hasarı 0");
+            runner.Sim.Ignite(15);
+            Check(Burned(At(0f, 1.38f)) > 0f && Burned(At(0f, 1.38f)) < full, $"yeni tutuşan küçük alev daha az yakar ({Burned(At(0f, 1.38f)):F1}/sn)");
         }
         finally { Object.DestroyImmediate(root); }
     }
@@ -346,7 +359,7 @@ public static class FireSimVerify
         ShootAndCheck(PreviewFacade, facade, wall.gameObject, new Vector3(4f, -2f, 13f), new Vector3(0f, 2.6f, 0f), 48f);
     }
 
-    static void Box(Transform parent, Vector3 position, Vector3 scale, Color color)
+    internal static void Box(Transform parent, Vector3 position, Vector3 scale, Color color)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
         go.transform.SetParent(parent, false);
@@ -408,7 +421,7 @@ public static class FireSimVerify
     static bool Lit(Color32 c) => c.r > 16 || c.g > 16 || c.b > 16;
 
     // file null ise siyah önünde çizer ve dosya yazmaz
-    static Color32[] Shoot(string file, Vector3 position, Vector3 look, float fov)
+    internal static Color32[] Shoot(string file, Vector3 position, Vector3 look, float fov)
     {
         const int w = 1280, h = 720;
         var go = new GameObject("PreviewCam");

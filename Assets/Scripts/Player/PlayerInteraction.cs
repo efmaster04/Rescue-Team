@@ -1,4 +1,5 @@
 using System.Collections;
+using RescueHazards;
 using UnityEngine;
 
 // D2 (minibüs, halat, sırtta taşıma) öncelikleri: halattaysan sırtına al → dipte halattan çözül; sırtında hasta varsa
@@ -84,6 +85,20 @@ public class PlayerInteraction : MonoBehaviour
     // Yüz kuralı yüzünden gösterilmeyen ipucu sayısı (ölçüm): hedef menzilde ama sırt dönük
     public int FacingRejections { get; private set; }
 
+    [Header("Genel etkileşim (IWorldInteractable: kapı, tüp, vana)")]
+    [Tooltip("Oyuncunun göğsünden hedefin collider'ına en fazla uzaklık (m).")]
+    public float worldRange = 1.3f;
+    public IWorldInteractable WorldTarget { get; private set; }
+    // Basılı tutulan genel eylemin ilerlemesi (0..1)
+    public float WorldProgress { get { return WorldTarget != null && WorldTarget.HoldSeconds > 0f ? Mathf.Clamp01(worldHeld / WorldTarget.HoldSeconds) : 0f; } }
+    public int WorldUses { get; private set; }
+    private const float ChestHeight = 0.9f;
+    private static readonly Collider[] worldHits = new Collider[64];
+    private static readonly RaycastHit[] worldSightHits = new RaycastHit[16];
+    private float worldHeld;                        // aynı hedefte basılı geçen süre (sn)
+    private IWorldInteractable worldHeldTarget;
+    private bool worldHoldSpent;                    // bu basış bir kullanım yaptı; yenisi için tuş bırakılmalı
+
     [Header("U2: halat zinciri (klip zamanları, clips_meta.json; kare numaraları 1 tabanlı, t = (kare−1)/(kare sayısı−1) × süre)")]
     [Tooltip("Cabinet_TakeCoil süresi (sn) ve kangalın ellere geçtiği an (grab_frame 11 / 43 kare).")]
     public float takeCoilSeconds = 1.4f, takeCoilGrabTime = 1.4f * 10f / 42f;
@@ -135,7 +150,7 @@ public class PlayerInteraction : MonoBehaviour
     private enum Action { None, Release, PlaceCone, Revive, PlacePatient, Grab, PickCone,
         OpenTailgate, Extract, AttachRope, DetachRope, Piggyback, PutDownBack, PullRope,
         OpenLocker, CloseLocker, TakeCoil, DropCoil, TieStake, ThrowRope,
-        TakeLoot, DropLoot, SecureLoot, RetrieveLoot, BoardVan }
+        TakeLoot, DropLoot, SecureLoot, RetrieveLoot, BoardVan, UseWorld }
     private MinivanTailgate targetTailgate;
     private ServiceVanDriver targetVan; // yeniden binilecek servis minibüsü
     private Transform targetSafe;   // U3: güvenli yerin vurgu hedefi (halka ya da ambulans kapısı)
@@ -152,6 +167,12 @@ public class PlayerInteraction : MonoBehaviour
     private bool interactHeld;
 
     private CrewAnimation crewAnimation;
+
+    private void OnDisable()
+    {
+        worldHeld = 0f;
+        worldHeldTarget = null;
+    }
 
     private void Awake()
     {
@@ -174,6 +195,7 @@ public class PlayerInteraction : MonoBehaviour
         {
             if (targetRope.Pull(player.transform, player.animator, Time.deltaTime) && crewAnimation != null) crewAnimation.MarkPulling(); // Rope_Pull
         }
+        StepWorldHold(Time.deltaTime);
     }
 
     // E basılı mı (her kare girdi okuyucusu ya da test verir). Kaldırma yalnız basılıyken ilerler.
@@ -218,11 +240,102 @@ public class PlayerInteraction : MonoBehaviour
             }
             // Servis minibüsü: şoför kapısı (görsel parça; yoksa vurgu yok)
             case Action.BoardVan: return targetVan != null ? targetVan.DriverDoor : null;
+            // Eldeki eşyayı bırakma hedefsiz
+            case Action.UseWorld: return WorldTarget is Component w && w != null && !ReferenceEquals(WorldTarget, player.HeldProp) ? w.transform : null;
             default: return null;
         }
     }
 
+    // Önce oyunun kendi eylemleri; hiçbiri yoksa genel etkileşim (kapı, tüp).
     private void EvaluateAction()
+    {
+        WorldTarget = null;
+        EvaluateMainAction();
+        if (action != Action.None || HintIsWarning || !CanUseWorldNow() || !FindWorldTarget(out var target)) return;
+        WorldTarget = target;
+        action = Action.UseWorld;
+        CurrentHint = (target.HoldSeconds > 0f ? "E (basılı tut): " : "E: ") + target.Hint;
+    }
+
+    // İki eli dolu işlerde (sedye, halat, sırtta hasta, kangal) yok. Elde alet varken var: kapı tüple açılır, tüp E ile bırakılır.
+    // Ofis-garaj eşyasında E köprünündür (CompanyPlayerBridge).
+    private bool CanUseWorldNow()
+    {
+        return player != null && !player.IsDown && player.MotionOverride == null && !piggybackBusy && !coilBusy && player.Rope == null && player.Piggyback == null
+            && player.HeldStretcher == null && player.HeldCoil == null
+            && (player.HeldProp == null || player.HeldTool != null || player.HeldProp is IWorldInteractable);
+    }
+
+    // Menzilde, yüzün dönük olduğu, arada duvar olmayan en yakın hedef. Yoksa eldeki eşyanın kendi eylemi (bırakma).
+    private bool FindWorldTarget(out IWorldInteractable best)
+    {
+        best = null;
+        var held = player.HeldProp as IWorldInteractable;
+        Vector3 chest = player.transform.position + Vector3.up * ChestHeight;
+        float bestDistance = float.MaxValue;
+        int n = Physics.OverlapSphereNonAlloc(chest, worldRange, worldHits, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var c = worldHits[i];
+            var target = c.GetComponentInParent<IWorldInteractable>();
+            if (target == null || target == held || !HazardRegistry.Alive(target) || !target.CanUse(player)) continue;
+            // İçbükey mesh'te ClosestPoint çalışmaz, sınır kutusu kullanılır
+            Vector3 near = c is MeshCollider mesh && !mesh.convex ? c.bounds.ClosestPoint(chest) : c.ClosestPoint(chest);
+            float distance = Vector3.Distance(chest, near);
+            if (distance >= bestDistance) continue;
+            Vector3 middle = c.bounds.center;
+            if (!Facing(near) && !Facing(middle)) { FacingRejections++; continue; }
+            var root = ((Component)target).transform;
+            if (!InSight(chest, near, root) && !InSight(chest, middle, root)) continue;
+            bestDistance = distance;
+            best = target;
+        }
+        if (best == null && held != null && held.CanUse(player)) best = held;
+        return best != null;
+    }
+
+    // Göğüsten hedefe duvar ya da başka bir kapı girmiyor mu (hareketli gövdeler sayılmaz)
+    private bool InSight(Vector3 from, Vector3 to, Transform target)
+    {
+        Vector3 d = to - from;
+        float length = d.magnitude;
+        if (length < 1e-3f) return true;
+        int n = Physics.RaycastNonAlloc(from, d / length, worldSightHits, length, ~0, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < n; i++)
+        {
+            var c = worldSightHits[i].collider;
+            if (c.transform.IsChildOf(target) || c.transform.IsChildOf(player.transform) || GroundProbe.IsMovingGameObject(c)) continue;
+            return false;
+        }
+        return true;
+    }
+
+    // Basılı tutmalı hedef: süre dolunca bir kez kullanılır. Bırakınca ya da hedef değişince baştan başlar.
+    private void StepWorldHold(float dt)
+    {
+        if (!interactHeld) worldHoldSpent = false;
+        bool holding = interactHeld && !worldHoldSpent && action == Action.UseWorld && WorldTarget.HoldSeconds > 0f && player.HasControl;
+        if (!holding || worldHeldTarget != WorldTarget) worldHeld = 0f;
+        worldHeldTarget = holding ? WorldTarget : null;
+        if (!holding) return;
+        worldHeld += dt;
+        if (worldHeld < WorldTarget.HoldSeconds) return;
+        worldHeld = 0f;
+        worldHoldSpent = true;
+        UseWorld(WorldTarget);
+        Evaluate();
+    }
+
+    // Genel etkileşimi kullanır. Dünyayı değiştiren tek yol budur (ileride ağ komutu).
+    public bool UseWorld(IWorldInteractable target)
+    {
+        if (player == null || !player.HasControl || !HazardRegistry.Alive(target) || !target.CanUse(player)) return false;
+        WorldUses++;
+        target.Use(player);
+        return true;
+    }
+
+    private void EvaluateMainAction()
     {
         action = Action.None;
         targetStretcher = null;
@@ -241,7 +354,7 @@ public class PlayerInteraction : MonoBehaviour
         targetSafe = null;
         CurrentHint = "";
         HintIsWarning = false;
-        if (player == null || player.IsDown || piggybackBusy || coilBusy) return;
+        if (player == null || player.IsDown || player.MotionOverride != null || piggybackBusy || coilBusy) return;
 
         // ---- D2: halatta ----
         if (player.Rope != null)
@@ -636,6 +749,9 @@ public class PlayerInteraction : MonoBehaviour
             // Servis minibüsü: şoför koltuğuna bin (bot uygunsa yolcu koltuğuna)
             case Action.BoardVan:
                 if (targetVan != null) targetVan.Board();
+                break;
+            case Action.UseWorld:
+                if (WorldTarget.HoldSeconds <= 0f) UseWorld(WorldTarget); // basılı tutmalı olanı StepWorldHold yürütür
                 break;
         }
         Evaluate();

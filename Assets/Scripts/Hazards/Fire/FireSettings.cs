@@ -50,6 +50,11 @@ namespace RescueHazards
         public float smokeDamagePerSecond = 5f;
         public float smokeMinimum = 0.05f;    // bundan az duman hasar vermez
 
+        // Alev teması: baş noktası alevin bu yarıçap ve yüksekliği içindeyse (m) yanar
+        public float flameRadius = 1f;
+        public float flameHeight = 1.6f;
+        public float flameDamagePerSecond = 25f; // tam alevde
+
         // Oda yakıtları
         public float fuelRoom = 100f;
         public float fuelCorridor = 50f;

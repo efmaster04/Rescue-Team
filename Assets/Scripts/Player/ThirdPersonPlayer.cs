@@ -1,3 +1,4 @@
+using RescueHazards;
 using UnityEngine;
 
 // Oyuncu hareketi (kullanıcı kararı 15): CharacterController tabanlı 3. şahıs.
@@ -48,6 +49,13 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     [Tooltip("Eğilince gövdenin (kalça / el hizası) yaklaşık alçalması (m); elde eşya noktası bunu okur (CrouchBodyDrop).")]
     public float crouchBodyDrop = 0.15f;
     public const string CrouchLayerName = "Crouch";
+    [Header("Ortam hızı (rüzgâr, akıntı)")]
+    [Tooltip("Dış alanların oyuncuya verebileceği en yüksek yatay hız (m/sn).")]
+    [Min(0f)] public float maxEnvironmentSpeed = 12f;
+    [Tooltip("En yüksek dikey hız (m/sn), yukarı ve aşağı.")]
+    [Min(0f)] public float maxEnvironmentLift = 6f;
+    // Yere bastıran hız (m/sn): bundan güçlü yukarı akım oyuncuyu taşır, zayıfı yalnız düşüşü yavaşlatır
+    private const float GroundPressSpeed = 2f;
     // E4 ölçüm: engellenen dönüş / yürüyüş kare sayısı ve son kare engelli miydi
     public int CarryTurnBlocks { get; private set; }
     public int CarryMoveBlocks { get; private set; }
@@ -65,10 +73,22 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     // Ofis-garaj: tek elle taşınan dış eşya (CarryableItem köprüsü; IHeldProp). Yalnız köprü (CompanyPlayerBridge) ve PlayerCombat yazar.
     // Koni kuralı: koşu ve zıplama serbest. Çarpılma / yeniden doğmada düşer (DropValuable).
     public IHeldProp HeldProp { get; set; }
+    // Eldeki eşya kullanılabilir bir aletse (yangın tüpü) o, değilse null
+    public IHeldTool HeldTool { get { return HeldProp as IHeldTool; } }
     // Sırttaki hasta (D2). Yalnız PlayerInteraction yazar (SetPiggyback).
     public Patient Piggyback { get; private set; }
     // Bağlı olunan halat (D2); halattayken CharacterController kapalı, konum halattan gelir.
     public RopeAnchor Rope { get; private set; }
+    // Hareketi geçici devralan kip (yüzme, savrulma). Kip kendisi biter ya da düşme / yeniden doğma / halat bitirir.
+    public IMotionOverride MotionOverride
+    {
+        // Yok edilen kip oyuncuyu kilitlemesin: kendiliğinden bırakılır
+        get { if (HazardRegistry.IsDestroyed(motionOverride)) motionOverride = null; return motionOverride; }
+        private set { motionOverride = value; }
+    }
+    private IMotionOverride motionOverride;
+    // Son karede harekete eklenen ortam hızı (m/sn; rüzgâr, akıntı)
+    public Vector3 EnvironmentVelocity { get; private set; }
     public bool IsDown { get { return knockdown != null && knockdown.IsDown; } }
     // FP (kullanıcı kararı 2, 2026-10-28): açıkken gövde yürüme yönüne değil kameranın yatay bakışına (yaw) döner; A/D yana adım
     // olur. OrbitCamera birinci şahısta açar, üçüncü şahısta kapatır (TP davranışı aynen kalır).
@@ -150,6 +170,8 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
         standCenter = controller.center;
         // Eller eşyaya otursun (taşıma el IK'sı): sahne / prefab dosyası değişmeden her oyuncuda çalışır
         if (GetComponent<CarryHandIK>() == null) gameObject.AddComponent<CarryHandIK>();
+        // Duman ve alev hasarı: aynı desenle, canı olan her oyuncuda çalışır
+        PlayerHazardSensor.Ensure(gameObject);
     }
 
     private void OnEnable() { CarrierRegistry.Add(this); }
@@ -158,6 +180,8 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     {
         if (HeldStretcher != null) HeldStretcher.Release(this);
         CarrierRegistry.Remove(this);
+        MotionOverride = null;
+        EnvironmentVelocity = Vector3.zero;
         // Devre dışı kalınca (minibüse binme) ayağa kalkar; tuş bırakılmış sayılır
         crouchHeld = false;
         if (IsCrouching) SetCrouchCapsule(false);
@@ -172,7 +196,7 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     public void SetCrouchInput(bool held) { crouchHeld = held; }
 
     // Eğilmeye izin var mı: yerde değil, halatta değil, sedye / sırtta hasta / kangal / kucakta ağır eşya yok. Hafif ve orta eşya serbest.
-    public bool CanCrouch { get { return !IsDown && Rope == null && HeldStretcher == null && Piggyback == null && HeldCoil == null && Rules.CanCrouch(HeldClass); } }
+    public bool CanCrouch { get { return !IsDown && Rope == null && MotionOverride == null && HeldStretcher == null && Piggyback == null && HeldCoil == null && Rules.CanCrouch(HeldClass); } }
 
     // Ayakta boyun üst kısmı (eğik kapsülün tepesinden ayakta tepeye) boş mu? Kendi gövdesi, tetikleyiciler, karakterler ve küçük
     // fizik nesneleri (elde / yerde eşya, koni, kutu) engel sayılmaz; tavan, alçak kiriş, araç gövdesi sayılır.
@@ -315,6 +339,14 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     // U4: Shift basılı mı (koşu isteği; PlayerCombat tackle için okur)
     public bool RunHeld { get { return runHeld; } }
 
+    // Hareket kipini başlatır (null: bitirir). Yerdeyken ve halattayken başlamaz.
+    public bool SetMotionOverride(IMotionOverride mode)
+    {
+        if (mode != null && (IsDown || Rope != null)) return false;
+        MotionOverride = mode;
+        return true;
+    }
+
     // Yeniden doğma (şef kararı 8): elindekini bırakır, yerdeyse ayağa kalkar, verilen noktaya ışınlanır.
     public void RespawnAt(Vector3 position, Quaternion rotation)
     {
@@ -329,6 +361,7 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
         }
         DropCoil();
         DropValuable();
+        MotionOverride = null;
         if (knockdown != null) knockdown.ResetStanding();
         moveInput = Vector2.zero;
         knockRemaining = Vector3.zero;
@@ -369,6 +402,7 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     public void KnockDown(Vector3 velocity)
     {
         if (knockdown == null || knockdown.IsDown) return;
+        MotionOverride = null;
         DropPiggyback(velocity * 0.5f);
         if (HeldStretcher != null) HeldStretcher.Release(this);
         if (HeldCone != null)
@@ -436,6 +470,7 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
     public void AttachRope(RopeAnchor rope)
     {
         Rope = rope;
+        MotionOverride = null;
         controller.enabled = false;
         verticalSpeed = 0f;
         jumpRequested = false;
@@ -449,11 +484,39 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
         Teleport(position, rotation);
     }
 
+    private Vector3 LimitEnvironment(Vector3 v)
+    {
+        Vector3 flat = Vector3.ClampMagnitude(new Vector3(v.x, 0f, v.z), maxEnvironmentSpeed);
+        flat.y = Mathf.Clamp(v.y, -maxEnvironmentLift, maxEnvironmentLift);
+        return flat;
+    }
+
+    // Kip sürerken yürüme, yerçekimi ve zıplama yok; konumu kip taşır. Kip bitince düşme yüksekliği buradan sayılır.
+    private void StepMotionOverride(float dt)
+    {
+        jumpRequested = false;
+        knockRemaining = Vector3.zero;
+        knockTimeLeft = 0f;
+        var mode = MotionOverride;
+        Vector3 before = transform.position;
+        bool running = mode.Step(this, HasControl ? moveInput : Vector2.zero, dt);
+        if (!running && MotionOverride == mode) MotionOverride = null;
+        Vector3 moved = transform.position - before;
+        moved.y = 0f;
+        HorizontalVelocity = moved / dt;
+        verticalSpeed = 0f;
+        lastGroundHeight = transform.position.y;
+        airborne = true;
+        IsSliding = false;
+        if (animator != null && animator.runtimeAnimatorController != null) animator.SetFloat(speedParameter, 0f);
+    }
+
     private void Update()
     {
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
         UpdateCrouch(dt);
+        EnvironmentVelocity = Vector3.zero;
         if (IsDown)
         {
             HorizontalVelocity = Vector3.zero;
@@ -467,6 +530,12 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
             if (Rope != null) transform.SetPositionAndRotation(at, Rope.ClimbRotation);
             HorizontalVelocity = Vector3.zero;
             if (animator != null && animator.runtimeAnimatorController != null) animator.SetFloat(speedParameter, 0f);
+            return;
+        }
+
+        if (MotionOverride != null)
+        {
+            StepMotionOverride(dt);
             return;
         }
 
@@ -549,6 +618,11 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
         jumpRequested = false;
         verticalSpeed += gravity * dt;
 
+        // Rüzgâr / akıntı: gövde ortasında örneklenir, kontrol kesikken (sendeleme, itilme) etki etmez
+        if (HasControl) EnvironmentVelocity = LimitEnvironment(ForceFields.Sample(transform.TransformPoint(controller.center), Time.time));
+        // Yukarı akım taşırken yerçekimi birikmez: yükseliş sabit kalır, akım bitince düşüş buradan başlar
+        if (EnvironmentVelocity.y > GroundPressSpeed && verticalSpeed + EnvironmentVelocity.y > 0f) verticalSpeed = Mathf.Max(verticalSpeed, -GroundPressSpeed);
+
         // Dik yüzeye havada temas da tırmanış sayılır; yeniden zıplamaya dayanak olmaz.
         if (sliding)
         {
@@ -576,10 +650,19 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
             CarryBlockedNow = true;
         }
         moveWish = wish;
-        Vector3 horizontal = NpcBody.RestrictMotion(this, wish * dt + knock, controller.radius);
+        // E4 kilidi dış hız için de geçerli: rüzgâr sedyeyi (ya da izleyen botu) duvara sokamaz
+        Vector3 push = new Vector3(EnvironmentVelocity.x, 0f, EnvironmentVelocity.z);
+        if (guarded && push.sqrMagnitude > 1e-6f && !CarryPoseAllowed(before + (wish + push) * dt, transform.rotation, follower))
+        {
+            EnvironmentVelocity = new Vector3(0f, EnvironmentVelocity.y, 0f);
+            CarryMoveBlocks++;
+            CarryBlockedNow = true;
+        }
+        Vector3 drift = EnvironmentVelocity * dt;
+        Vector3 horizontal = NpcBody.RestrictMotion(this, wish * dt + knock + new Vector3(drift.x, 0f, drift.z), controller.radius);
         if (controller.enabled)
         {
-            controller.Move(horizontal + Vector3.up * verticalSpeed * dt);
+            controller.Move(horizontal + Vector3.up * (verticalSpeed * dt + drift.y));
             if (sliding && transform.position.y > before.y)
             {
                 // Fizik çözümünün eğime bastırarak verdiği yukarı adımı geri al.

@@ -10,6 +10,8 @@ public class HealthRules : ScriptableObject
     [Range(0.05f, 1f)] public float reviveFraction = 0.5f;
     [Tooltip("Can 0'la yere düşen oyuncu bu kadar sn içinde kaldırılmazsa yeniden doğar.")]
     [Min(1f)] public float respawnSeconds = 15f;
+    [Tooltip("Can dışı düşüşte (sert düşüş, araç) kaldıracak bot ya da ayakta arkadaş yoksa oyuncu bu kadar sn sonra doğma noktasında kalkar.")]
+    [Min(0f)] public float soloStandUpSeconds = 4f;
     [Tooltip("Son hasardan bu kadar sn sonra can dolmaya başlar.")]
     [Min(0f)] public float regenDelay = 6f;
     [Tooltip("Dolma hızı (can/sn).")]

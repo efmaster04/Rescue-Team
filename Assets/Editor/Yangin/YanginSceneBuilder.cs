@@ -25,6 +25,8 @@ public static class YanginSceneBuilder
     public const string LevelName = "YanginApartman";
     public const string ModulesName = "Modules", CollidersName = "Colliders", DoorsName = "Doors", LightsName = "InteriorLights";
     public const string FireNodesName = "FireNodes", ResidentsName = "Residents", MarkersName = "Markers";
+    public const string PropsName = "Props", ExtinguisherPrefix = "Extinguisher_F", ExtinguisherModel = "Assets/Models/Props/FireExtinguisher/SM_FireExtinguisher.fbx";
+    public const int ExtinguisherCount = 4;
     public const string PlayerName = "Player_RescueCrew", CameraName = "Main Camera";
     public const float KillBelowY = -6f; // yol y = -0.12; oyun alanının altı boşluk
 
@@ -66,7 +68,6 @@ public static class YanginSceneBuilder
         BuildModules(Child(level, ModulesName));
         BuildColliders(Child(level, CollidersName), (List<object>)data["colliders"]);
         var doors = Child(level, DoorsName);
-        BuildDoors(doors, (List<object>)data["doors"]);
         BuildInteriorLights(Child(level, LightsName), dims);
 
         var fireNodes = new GameObject(FireNodesName).transform;
@@ -82,6 +83,10 @@ public static class YanginSceneBuilder
         var fire = level.gameObject.AddComponent<RescueHazards.FireSimRunner>();
         fire.markers = levelData.markers;
         fire.nodeRoot = fireNodes;
+        BuildDoors(doors, (List<object>)data["doors"], FireStartDoors(markers), fire);
+        BuildExtinguishers(Child(level, PropsName), (List<object>)data["colliders"], dims);
+        // Duman (ve kök altındaki öbür hasar hacimleri) oyuncuya buradan ulaşır
+        level.gameObject.AddComponent<RescueHazards.HazardRegistrar>();
         levelData.residentsRoot = residents;
         levelData.markersRoot = others;
         levelData.doorsRoot = doors;
@@ -129,8 +134,27 @@ public static class YanginSceneBuilder
         }
     }
 
-    // Menteşe objesi kapalı konumda durur; Leaf açıklık kadar döner. Kapatmak için Leaf.localRotation = identity yeter.
-    private static void BuildDoors(Transform parent, List<object> doors)
+    // Yangının başladığı odanın kapısı (markers.json FireStart düğümünün "door" komşulukları)
+    private static HashSet<string> FireStartDoors(Dictionary<string, object> markers)
+    {
+        var result = new HashSet<string>();
+        var start = Bolum1Coordinates.Obj(markers, (string)Bolum1Coordinates.Obj(markers, "FireStart")["node"]);
+        foreach (var n in (List<object>)start["neighbours"])
+        {
+            var e = (Dictionary<string, object>)n;
+            if ((string)e["via"] == "door") result.Add((string)e["door"]);
+        }
+        return result;
+    }
+
+    // Oda ve balkon kapıları kapalı başlar; bina girişi, yangın çıkışları ve yangının başladığı oda açık başlar.
+    private static bool StartsOpen(string door, HashSet<string> fireStartDoors)
+    {
+        return door.Contains("_Entry_") || door.EndsWith("_Exit", StringComparison.Ordinal) || fireStartDoors.Contains(door);
+    }
+
+    // Menteşe objesi kapalı konumda durur; Leaf açıklık kadar döner (HazardDoor).
+    private static void BuildDoors(Transform parent, List<object> doors, HashSet<string> fireStartDoors, RescueHazards.FireSimRunner fire)
     {
         var leaves = new Dictionary<string, Transform>();
         foreach (var t in LoadModel(DoorModule).GetComponentsInChildren<Transform>()) leaves[t.name] = t;
@@ -142,13 +166,17 @@ public static class YanginSceneBuilder
             hinge.position = Bolum1Coordinates.ToUnity(Bolum1Coordinates.Vec3(d, "position"));
             hinge.rotation = YawToUnity(Convert.ToSingle(d["yaw_deg"]));
             var leaf = Child(hinge, "Leaf");
-            leaf.localRotation = YawToUnity(Convert.ToSingle(d["open_deg"]));
+            var body = leaf.gameObject.AddComponent<Rigidbody>(); // dönen collider kinematik gövdeye bağlı olmalı
+            body.isKinematic = true;
+            body.useGravity = false;
             var mesh = Child(leaf, source.name);
             mesh.localRotation = source.rotation; // prefabdaki eksen dönüşümü
             mesh.localScale = source.lossyScale;
             mesh.gameObject.AddComponent<MeshFilter>().sharedMesh = source.GetComponent<MeshFilter>().sharedMesh;
             mesh.gameObject.AddComponent<MeshRenderer>().sharedMaterials = source.GetComponent<MeshRenderer>().sharedMaterials;
             mesh.gameObject.AddComponent<BoxCollider>(); // mesh sınırına kendiliğinden oturur
+            // Blender +Z dönüşü Unity'de -Y dönüşüdür (YawToUnity ile aynı)
+            hinge.gameObject.AddComponent<RescueHazards.HazardDoor>().Configure(hinge.name, leaf, -Convert.ToSingle(d["open_deg"]), StartsOpen(hinge.name, fireStartDoors), fire);
         }
     }
 
@@ -268,6 +296,26 @@ public static class YanginSceneBuilder
         l.intensity = 0.9f;
         l.range = 4.5f;
         l.shadows = LightShadows.None;
+    }
+
+    // Her katta bir tüp: merdiven boşluğu ile arka oda kapısı arasındaki duvar parçasının dibinde, sırtı duvara dönük.
+    // 3. katın duvar collider'ı yok (oynanmaz kat); yatay yeri 2. kattaki duvardan alınır.
+    private static void BuildExtinguishers(Transform parent, List<object> colliders, Dictionary<string, object> dims)
+    {
+        const float backToWall = 0.18f; // kök ile duvar yüzü arası: modelin arkası 0,16 m + 2 cm pay
+        var model = AssetDatabase.LoadAssetAtPath<GameObject>(ExtinguisherModel);
+        if (model == null) throw new Exception("FBX bulunamadı: " + ExtinguisherModel);
+        for (int f = 0; f < ExtinguisherCount; f++)
+        {
+            string wallName = "F" + Mathf.Min(f, 2) + "_Door_bed_R_00";
+            var wall = (Dictionary<string, object>)colliders.Find(c => (string)((Dictionary<string, object>)c)["name"] == wallName);
+            if (wall == null) throw new Exception("Tüpün dayanacağı duvar markers.json'da yok: " + wallName);
+            Vector3 center = Bolum1Coordinates.Vec3(wall, "center"), size = Bolum1Coordinates.Vec3(wall, "size");
+            var at = new Vector3(center.x, center.y - size.y * 0.5f - backToWall, f * Convert.ToSingle(dims["step"]));
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            var tool = RescueHazards.Extinguisher.Create(instance, parent, Bolum1Coordinates.ToUnity(at), Quaternion.LookRotation(Bolum1Coordinates.ToUnity(Vector3.down)));
+            tool.name = ExtinguisherPrefix + f;
+        }
     }
 
     // ---- Oyuncu ----
