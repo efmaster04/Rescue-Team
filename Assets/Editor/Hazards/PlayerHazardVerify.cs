@@ -758,11 +758,28 @@ public static class PlayerHazardVerify
         yield return null;
         player.KnockDown(Vector3.up);
         float at = Time.time;
+        int stoodUp = 0;
+        Action<PlayerHealth> count = h => { if (!h.player.IsDown) stoodUp++; };
+        health.StoodUpAlone += count;
         Check(player.MotionOverride == null, "düşünce hareket kipi biter");
         while (player.IsDown && Time.time - at < 8f) yield return null;
         float took = Time.time - at;
         Check(Mathf.Abs(took - health.SoloStandUpSeconds) < 0.1f && Flat(player.transform.position, spawn) < 0.3f && health.Current >= 60f && health.Current < 100f && health.SoloStandUps == 1,
             "tek oyuncu can dışı düşüşten " + took.ToString("F2") + " sn'de doğma noktasında kalktı, can " + health.Current.ToString("F0"));
+
+        yield return null;
+        health.StoodUpAlone -= count;
+        Check(stoodUp == 1, "kalkış olayı, oyuncu ayaktayken bir kez geldi: " + stoodUp);
+
+        // Taşıtta (botta) oyuncu denetimi kapalıdır: kalkış yok, denetim açılınca var
+        foreach (var o in Place(Arena, 0f)) yield return o;
+        player.KnockDown(Vector3.up);
+        player.enabled = false;
+        foreach (var o in Wait(5f)) yield return o;
+        bool waited = player.IsDown && health.SoloStandUps == 1;
+        player.enabled = true;
+        yield return null; yield return null;
+        Check(waited && !player.IsDown && health.SoloStandUps == 2, "taşıttayken kendi kendine kalkmaz, inince kalkar");
 
         // Bot varken eski davranış
         foreach (var o in Place(Arena, 0f)) yield return o;
@@ -772,7 +789,7 @@ public static class PlayerHazardVerify
         yield return null;
         player.KnockDown(Vector3.up);
         foreach (var o in Wait(6f)) yield return o;
-        Check(player.IsDown && health.SoloStandUps == 1, "bot varken kendi kendine kalkmaz");
+        Check(player.IsDown && health.SoloStandUps == 2, "bot varken kendi kendine kalkmaz");
         Object.Destroy(bot.gameObject);
         yield return null; yield return null;
         Check(!player.IsDown, "bot gidince kural işler");

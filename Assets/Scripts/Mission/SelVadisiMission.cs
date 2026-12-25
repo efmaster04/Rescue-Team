@@ -34,8 +34,8 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     public float maxWadeDepth = 0.75f;
     [Tooltip("Bildirilen grubun üstünde yanan işaretin malzemesi (kurulum aracı atar).")]
     public Material beaconMaterial;
-    [Tooltip("Burada kimse oyuncuyu kaldıramaz: sert düşüşten bu kadar saniye sonra kurtarma alanında doğar.")]
-    public float downedRespawnSeconds = 4f;
+    // Kullanılmıyor: süre HealthRules.soloStandUpSeconds'tadır. Alan yalnız FloodMissionLinkVerify derlensin diye duruyor.
+    [HideInInspector] public float downedRespawnSeconds = 4f;
 
     public const string Title = "SEL VADİSİ · Mahsur kalanları bul";
     public const string HintReportPrefix = "E: Telsizle bildir (";
@@ -82,6 +82,7 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     private Text objectiveText, hintText, noticeText;
     private float noticeUntil;
     private float lastRespawn = -10f;
+    private PlayerHealth health;
 
     private void Awake()
     {
@@ -94,6 +95,7 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     {
         FieldMission.Unregister(this);
         GameNotice.Raised -= OnNotice;
+        if (health != null) health.StoodUpAlone -= OnStoodUpAlone;
         if (Instance == this) Instance = null;
     }
 
@@ -101,6 +103,8 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     {
         if (player == null) player = FindAnyObjectByType<ThirdPersonPlayer>();
         if (fallRespawn == null && player != null) fallRespawn = player.GetComponent<PlayerFallRespawn>();
+        health = player != null ? player.GetComponent<PlayerHealth>() : null;
+        if (health != null) health.StoodUpAlone += OnStoodUpAlone;
         CollectGroups();
         BuildHud();
     }
@@ -177,7 +181,6 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
     {
         if (!IsFinished) Elapsed += Time.deltaTime;
         GuardWater();
-        GuardDowned();
         aimed = null;
         Hint = "";
         var kb = Keyboard.current;
@@ -325,15 +328,12 @@ public sealed class SelVadisiMission : MonoBehaviour, IFieldMission
         }
     }
 
-    // Sert düşüş (3 m+) oyuncuyu yere yığar; Bölüm 1'deki yardımcı robot burada yok, kendi kendine kalkma da yok.
-    private void GuardDowned()
+    // Sert düşüşte (3 m+) oyuncuyu PlayerHealth kaldırır ve kurtarma alanına koyar (respawnPoint); görev yalnız sayar ve bildirir.
+    private void OnStoodUpAlone(PlayerHealth h)
     {
-        if (FloodLink.PlayerAboard) return;
-        if (player == null || fallRespawn == null || player.knockdown == null || !player.IsDown) return;
-        if (Time.time - player.knockdown.DownSince < downedRespawnSeconds || Time.time - lastRespawn < 1.5f) return;
+        if (!isActiveAndEnabled) return;
         lastRespawn = Time.time;
         DownedRespawns++;
-        fallRespawn.Respawn();          // RespawnAt → knockdown.ResetStanding (derin su ile aynı yol)
         GameNotice.Show(NoticeDowned);
     }
 

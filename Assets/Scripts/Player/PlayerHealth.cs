@@ -13,6 +13,7 @@ using UnityEngine;
 //  - Can hasar almadan regenDelay (6 sn) sonra regenPerSecond (5/sn) dolar.
 //  - Araç çarpması / 3 m+ düşüş (mevcut kurallar) canı DEĞİŞTİRMEZ. Kaldıracak kimse yoksa (tek oyuncu, bot yok) oyuncu
 //    soloStandUpSeconds (4 sn) sonra doğma noktasında aynı canla kalkar; bot ya da ayakta arkadaş varsa onu bekler.
+//    Kural bütün haritalarda yalnız buradadır; görevler StoodUpAlone olayına tepki verir, kendi sayacını tutmaz.
 //  - TakeEnvironmentDamage: duman, alev, soğuk. Sendeletmez, itmez; can 0'da aynı düşme akışı.
 public class PlayerHealth : MonoBehaviour, IDamageable
 {
@@ -45,6 +46,7 @@ public class PlayerHealth : MonoBehaviour, IDamageable
     public event Action<PlayerHealth, EnvDamage, float> EnvironmentDamaged; // sürekli hasar: saniyede ~10 kez
     public event Action<PlayerHealth> DownedByHealth;
     public event Action<PlayerHealth> Respawned;
+    public event Action<PlayerHealth> StoodUpAlone; // can dışı düşüşten doğma noktasında kalktı
 
     private float downAt = -1f;
 
@@ -167,6 +169,7 @@ public class PlayerHealth : MonoBehaviour, IDamageable
         Respawned?.Invoke(this);
     }
 
+    // Oyuncu denetimi kapalıyken (minibüste, botta) kalkış yok: konumu taşıt yönetir.
     private bool ShouldStandUpAlone()
     {
         var k = player.knockdown;
@@ -189,6 +192,7 @@ public class PlayerHealth : MonoBehaviour, IDamageable
     {
         SoloStandUps++;
         MoveToSpawn();
+        StoodUpAlone?.Invoke(this);
     }
 
     private void MoveToSpawn()

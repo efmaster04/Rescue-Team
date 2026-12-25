@@ -15,7 +15,7 @@ using UnityEngine;
 // Sel Vadisi saha görevi kabul testi (Rescue Team düzeni: Run → 'SELVADISI VERIFY OK', rapor Captures/SelVadisi).
 // (a) veri: iş, ek katalog, Build Settings, diğer işler. (b) sahne: kamera, oyuncu, görev, dinleyici.
 // (c) Play: gruplar (köylüler) ve kıyıdan ulaşılabilirlik, bildirme, masada rapor, sahte köprü oturumunda FieldMissionTracker sonucu,
-//     derin suda yeniden doğma.
+//     derin suda yeniden doğma, sert düşüşten kendi kendine kalkış (PlayerHealth) ve görevin bildirimi.
 // Batchmode: Unity.exe -batchmode -projectPath ... -executeMethod SelVadisiVerify.Run -logFile <dosya>
 public static class SelVadisiVerify
 {
@@ -31,6 +31,8 @@ public static class SelVadisiVerify
     private static FieldMissionTracker tracker;
     private static MissionBridge.Session session;
     private static Vector3 spawnPos;
+    private static float downAt;
+    private static int downedNotices;
     private static List<Vector3> dry;
     private static readonly List<string> trace = new List<string>();
     private static readonly List<string> startTrace = new List<string>();
@@ -224,7 +226,26 @@ public static class SelVadisiVerify
                     Check("(c) derin suya giren oyuncu kurtarma alanında doğdu", respawned,
                         "yeniden doğma " + mission.WaterRespawns + ", konum " + V(player.transform.position));
                     if (!respawned) foreach (var tr in trace) Line("    iz " + tr);
-                    stage = 6;
+                    // sert düşüş: kurtarma alanının 6 m ötesinde yere yığılır
+                    fall.Respawn();
+                    player.transform.GetPositionAndRotation(out Vector3 at, out Quaternion facing);
+                    player.Teleport(at + facing * Vector3.back * 6f + Vector3.up * 0.3f, facing);
+                    downedNotices = 0;
+                    GameNotice.Raised += CountDownedNotice;
+                    player.KnockDown(Vector3.up);
+                    downAt = Time.time;
+                    stage = 6; t0 = EditorApplication.timeSinceStartup;
+                    break;
+                case 6:
+                    float lying = Time.time - downAt;
+                    if (player.IsDown && lying < 10f) break;
+                    GameNotice.Raised -= CountDownedNotice;
+                    var health = player.GetComponent<PlayerHealth>();
+                    Check("(c) sert düşüşten " + health.SoloStandUpSeconds.ToString("0.#", Inv) + " sn sonra kurtarma alanında kalktı; bir kez sayıldı ve bildirildi",
+                        !player.IsDown && Mathf.Abs(lying - health.SoloStandUpSeconds) < 0.5f && Vector3.Distance(player.transform.position, spawnPos) < 1f &&
+                        health.SoloStandUps == 1 && mission.DownedRespawns == 1 && downedNotices == 1,
+                        lying.ToString("F2", Inv) + " sn, konum " + V(player.transform.position) + ", kalkış " + health.SoloStandUps + ", sayaç " + mission.DownedRespawns + ", bildirim " + downedNotices);
+                    stage = 7;
                     EditorApplication.ExitPlaymode();
                     Finish();
                     break;
@@ -303,8 +324,11 @@ public static class SelVadisiVerify
         return spawnPos + new Vector3(30f, -5f, 0f);
     }
 
+    private static void CountDownedNotice(string message) { if (message == SelVadisiMission.NoticeDowned) downedNotices++; }
+
     private static void Finish()
     {
+        GameNotice.Raised -= CountDownedNotice;
         EditorApplication.update -= Tick;
         Line(allOk ? "SELVADISI VERIFY OK" : "SELVADISI VERIFY FAILED");
         Directory.CreateDirectory(OutDir);
