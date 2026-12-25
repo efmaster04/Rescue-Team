@@ -351,6 +351,7 @@ public static class YanginSceneBuilder
         if (player == null || input == null || interaction == null) throw new Exception("Oyuncu kopyasında bileşen eksik");
         player.cameraTransform = cameraObject.transform;
         orbit.target = character.transform;
+        orbit.tightFraming = true; // odalar ve koridor dar: arkada yer kalmayınca omuz üstü kadraj
         input.player = player;
         input.interaction = interaction;
         input.orbitCamera = orbit;

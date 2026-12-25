@@ -22,6 +22,11 @@ using UnityEngine.InputSystem;
 //    keser: açılma ancak hedef releaseDelay boyunca kesintisiz uzaktaysa başlar, başlayınca hedefe yumuşakça gider.
 //  - Eğilme (Ctrl): üçüncü şahıs pivotu crouchPivotDrop × CrouchAmount kadar yumuşakça alçalır (CurrentPivotHeight); birinci
 //    şahısta göz baş kemiğinde olduğundan eğilme animasyonuyla birlikte alçalır.
+//  - Dar yer kadrajı (tightFraming, varsayılan kapalı; iç mekân bölümünün kurucusu açar): arkada yer kalmayınca kamera karakterin
+//    ensesine yapışmak yerine omuz yanına ve biraz yukarı kayar. Karakter kadrajın yanında opak durur, ekranın ortası açık kalır.
+//    Hangi omuz: arkasında ve yanında daha çok yer olan; küçük farkta değişmez. İki yan da kapalıysa (köşe) kamera başın üstüne
+//    çıkar; omuz değiştirirken de başın içinden değil üstünden geçer. Tavan altında uzaklık indoorDistance ile sınırlıdır: kamera
+//    koridordan yandaki odaya taşmaz, dönerken mesafe daha az oynar. Bakış yönü (Yaw/Pitch) hiç değişmez.
 [DefaultExecutionOrder(-50)]
 public class OrbitCamera : MonoBehaviour
 {
@@ -68,6 +73,26 @@ public class OrbitCamera : MonoBehaviour
     public float smallObstacleSize = 0.5f;
     [Tooltip("Rigidbody'li (kinematik de olsa) ve en büyük boyutu bundan küçük nesne engel sayılmaz (m): koni, garaj kutuları.")]
     public float smallPropSize = 1.5f;
+
+    [Header("Dar yer: omuz üstü kadraj (üçüncü şahıs)")]
+    [Tooltip("Açıksa arkada yer kalmayınca kamera omuz yanına kayar. Kapalıyken kamera eski davranıştadır.")]
+    public bool tightFraming;
+    [Tooltip("Arkadaki boş yer bunun altına inince kayma başlar / bunda tamamlanır (m).")]
+    public float tightStartDistance = 2.2f, tightFullDistance = 1.4f;
+    [Tooltip("Tam kaymada pivottan yana ve yukarı uzaklık (m).")]
+    public float shoulderSide = 0.55f, shoulderUp = 0.2f;
+    [Tooltip("Yanda yer yoksa pivottan yukarı uzaklık (m): kamera başın üstünden bakar.")]
+    public float overheadUp = 0.8f;
+    [Tooltip("Tam kaymada kameranın omuzdan en fazla geri uzaklığı (m).")]
+    public float shoulderDistance = 1.2f;
+    [Tooltip("Pivotun üstünde bu yükseklik içinde (m) tavan varsa kamera indoorDistance'tan (m) uzağa açılmaz.")]
+    public float ceilingHeight = 2.5f, indoorDistance = 2.6f;
+    [Tooltip("Kaymanın giriş ve çıkış yumuşatması (sn); omuz değişimi çıkış süresini kullanır.")]
+    public float tightInTime = 0.12f, tightOutTime = 0.3f;
+    [Tooltip("Dönerken ve yürürken bu kadar (sn) sonra araya girecek engele şimdiden çekilir; kapı kasasında kamera sıçramaz.")]
+    public float leadTime = 0.18f;
+    [Tooltip("Öbür omuz ancak bu kadar (m) daha çok yer sağlıyorsa geçilir.")]
+    public float shoulderSwitchGain = 0.4f;
 
     [Header("Birinci şahıs (V)")]
     [Tooltip("Mod değişiminde kameranın gittiği süre (sn), iki yönde de.")]
@@ -118,6 +143,13 @@ public class OrbitCamera : MonoBehaviour
     // Bu karede engel var mı, son engel hangisi (tanı)
     public bool Obstructed { get; private set; }
     public string LastObstacle { get; private set; } = "";
+    // Dar yer kadrajı: 0 = kapalı, 1 = tam omuz üstü. ShoulderOffset: kameranın pivottan yana kayması (m, + sağ).
+    public float TightBlend { get; private set; }
+    public float ShoulderOffset { get; private set; }
+    // Karakter ekranın ortasından ne kadar çıktı (0..1). 1'de karakter görüşü kapatmaz, saydamlaşması gerekmez (CameraProximityFade okur).
+    public float ShoulderClearance { get { return Mathf.Max(Mathf.InverseLerp(0.2f, 0.4f, Mathf.Abs(ShoulderOffset)), Mathf.InverseLerp(0.4f, 0.6f, RaiseOffset)); } }
+    // Pivottan yukarı kayma (m)
+    public float RaiseOffset { get; private set; }
     // Tanı: kabul edilen / reddedilen (FP, UI açık) tekerlek olayları
     public int ZoomInputs { get; private set; }
     public int ZoomInputsBlocked { get; private set; }
@@ -136,6 +168,11 @@ public class OrbitCamera : MonoBehaviour
     private float lengthVelocity;
     private float extendSince = -1f;
     private bool recovering, extending;
+    private float tightVelocity, shoulder = 1f, shoulderVelocity;
+    private int shoulderTarget = 1;
+    private float indoor, indoorVelocity; // 1 = tavan altında
+    private float lastYaw, yawRate;       // derece/sn, yumuşatılmış
+    private Vector3 lastPivot, pivotVelocity;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() { instances.Clear(); }
@@ -367,15 +404,14 @@ public class OrbitCamera : MonoBehaviour
     }
 
     // Üçüncü şahıs kamera uzaklığı: engel hedefi (önsezi küresi) ve kesin sınır (dar küre); içeri hızlı, dışarı gecikmeli ve yavaş.
-    private float ThirdPersonLength(Vector3 pivot, Vector3 dir, float dt)
+    private float ThirdPersonLength(Vector3 pivot, Vector3 dir, float free, float wanted, float minimum, float dt)
     {
-        float free = FreeDistance;
         float soft = CastObstacle(pivot, dir, anticipationRadius, free, out Collider softHit);
         float hard = CastObstacle(pivot, dir, collisionRadius, free, out Collider hardHit);
         bool blocked = softHit != null || hardHit != null;
-        float hardLimit = hardHit != null ? Mathf.Max(minObstructedDistance, hard - obstaclePadding) : free;
-        float goal = softHit != null ? Mathf.Max(minObstructedDistance, soft - obstaclePadding) : free;
-        goal = Mathf.Min(goal, hardLimit);
+        float hardLimit = hardHit != null ? Mathf.Max(minimum, hard - obstaclePadding) : free;
+        float goal = softHit != null ? Mathf.Max(minimum, soft - obstaclePadding) : free;
+        goal = Mathf.Min(goal, Mathf.Min(hardLimit, wanted)); // wanted ≤ free: istenen uzaklık, engel gibi kesin değil yumuşak uygulanır
         Obstructed = blocked;
         if (blocked) { LastObstacle = (hardHit != null ? hardHit : softHit).name; recovering = true; }
 
@@ -410,6 +446,88 @@ public class OrbitCamera : MonoBehaviour
         return Mathf.Min(cur, hardLimit); // duvarın içine asla
     }
 
+    // from'dan offset kadar gidilebilen kısım; duvara collisionRadius + pay kala durur
+    private Vector3 ClearOffset(Vector3 from, Vector3 offset)
+    {
+        float length = offset.magnitude;
+        if (length < 1e-4f) return Vector3.zero;
+        float clear = CastObstacle(from, offset / length, collisionRadius, length + obstaclePadding, out Collider hit);
+        return hit == null ? offset : offset * (Mathf.Max(0f, clear - obstaclePadding) / length);
+    }
+
+    // Omuzdaki yer: yana gidilebilen + arkada kalan (m)
+    private float ShoulderRoom(Vector3 pivot, Vector3 right, Vector3 dir, int side)
+    {
+        Vector3 offset = ClearOffset(pivot, right * (side * shoulderSide));
+        return offset.magnitude + CastObstacle(pivot + offset, dir, collisionRadius, shoulderDistance, out _);
+    }
+
+    private float TightFor(float room) { return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(tightStartDistance, tightFullDistance, room)); }
+
+    // Dar yer kadrajı. Arkadaki boş yer azaldıkça pivot omuza kayar; dönen değer kameranın yeri. Uzaklık yumuşatması ortaktır.
+    private Vector3 TightPosition(Vector3 pivot, Quaternion rot, Vector3 dir, float dt)
+    {
+        CastObstacle(pivot, Vector3.up, collisionRadius, ceilingHeight, out Collider ceiling);
+        float indoorGoal = ceiling != null ? 1f : 0f;
+        if (CurrentDistance < 0f) indoor = indoorGoal; // ilk kare
+        else if (dt > 0f) indoor = Mathf.SmoothDamp(indoor, indoorGoal, ref indoorVelocity, tightOutTime, Mathf.Infinity, dt);
+        float open = Mathf.Lerp(FreeDistance, Mathf.Min(FreeDistance, indoorDistance * ZoomScale), indoor);
+
+        float room = Mathf.Min(CastObstacle(pivot, dir, anticipationRadius, open, out Collider softHit), CastObstacle(pivot, dir, collisionRadius, open, out Collider hardHit));
+        // Tekerlekle yaklaşmış kamera dar yer sayılmaz: yalnız engelin kısalttığı uzaklık
+        float tight = softHit != null || hardHit != null ? TightFor(room) : 0f;
+        // Yer açılınca önce kamera geriler, omuz kayması onunla birlikte çözülür; yoksa hâlâ dipteyken karakterin arkasına girerdi
+        float goal = tight;
+        if (CurrentDistance >= 0f && CurrentDistance < open - 0.05f) goal = Mathf.Max(goal, Mathf.Min(TightBlend, TightFor(CurrentDistance)));
+        Vector3 right = rot * Vector3.right;
+        if (goal > 0f && ShoulderRoom(pivot, right, dir, -shoulderTarget) > ShoulderRoom(pivot, right, dir, shoulderTarget) + shoulderSwitchGain)
+        {
+            shoulderTarget = -shoulderTarget;
+            if (TightBlend < 0.05f) shoulder = shoulderTarget; // henüz kaymamışken doğrudan doğru omuza
+        }
+        if (dt > 0f)
+        {
+            TightBlend = Mathf.SmoothDamp(TightBlend, goal, ref tightVelocity, goal > TightBlend ? tightInTime : tightOutTime, Mathf.Infinity, dt);
+            if (Mathf.Abs(TightBlend - goal) < 0.001f) { TightBlend = goal; tightVelocity = 0f; }
+            shoulder = Mathf.SmoothDamp(shoulder, shoulderTarget, ref shoulderVelocity, tightOutTime * 0.5f, Mathf.Infinity, dt);
+        }
+
+        Vector3 side = ClearOffset(pivot, right * (shoulder * shoulderSide * TightBlend));
+        ShoulderOffset = Vector3.Dot(side, right);
+        // Yana gidilemeyen pay yukarı çıkışa döner
+        float reached = TightBlend > 0f ? Mathf.Clamp01(Mathf.Abs(ShoulderOffset) / (shoulderSide * TightBlend)) : 1f;
+        Vector3 up = ClearOffset(pivot + side, Vector3.up * (Mathf.Lerp(overheadUp, shoulderUp, reached) * TightBlend));
+        RaiseOffset = up.y;
+        Vector3 anchor = pivot + side + up;
+        // Işınlanma ve ilk kare hız sayılmaz
+        if (CurrentDistance < 0f || dt <= 0f || (pivot - lastPivot).sqrMagnitude > 1f) { yawRate = 0f; pivotVelocity = Vector3.zero; }
+        else
+        {
+            float follow = 1f - Mathf.Exp(-dt / 0.05f);
+            yawRate = Mathf.Lerp(yawRate, Mathf.DeltaAngle(lastYaw, Yaw) / dt, follow);
+            pivotVelocity = Vector3.Lerp(pivotVelocity, (pivot - lastPivot) / dt, follow);
+        }
+        lastYaw = Yaw;
+        lastPivot = pivot;
+
+        float wanted = Mathf.Lerp(open, Mathf.Min(open, shoulderDistance), tight);
+        Vector3 leadDir = Quaternion.Euler(0f, Mathf.Clamp(yawRate * leadTime, -30f, 30f), 0f) * dir;
+        float ahead = CastObstacle(anchor + Vector3.ClampMagnitude(pivotVelocity * leadTime, 0.7f), leadDir, collisionRadius, wanted, out Collider leadHit);
+        if (leadHit != null) wanted = Mathf.Min(wanted, Mathf.Max(0.2f, ahead - obstaclePadding));
+        // Yana ya da yukarı kaymışken arkada zorunlu uzaklık gerekmez: kamera karakterin içine de duvara da girmez
+        CurrentDistance = ThirdPersonLength(anchor, dir, open, wanted, Mathf.Lerp(minObstructedDistance, 0f, ShoulderClearance), dt);
+        return anchor + dir * CurrentDistance;
+    }
+
+    private void ResetTight()
+    {
+        TightBlend = 0f;
+        ShoulderOffset = 0f;
+        RaiseOffset = 0f;
+        tightVelocity = shoulderVelocity = indoorVelocity = 0f;
+        shoulder = shoulderTarget;
+    }
+
     private void LateUpdate()
     {
         if (target == null) return;
@@ -437,8 +555,13 @@ public class OrbitCamera : MonoBehaviour
             // fizik nesneleri engel sayılmaz).
             Vector3 pivot = target.position + Vector3.up * CurrentPivotHeight; // eğilince yumuşakça alçalır
             Vector3 dir = rot * Vector3.back;
-            CurrentDistance = ThirdPersonLength(pivot, dir, dt);
-            tpPosition = pivot + dir * CurrentDistance;
+            if (tightFraming) tpPosition = TightPosition(pivot, rot, dir, dt);
+            else
+            {
+                ResetTight();
+                CurrentDistance = ThirdPersonLength(pivot, dir, FreeDistance, FreeDistance, minObstructedDistance, dt);
+                tpPosition = pivot + dir * CurrentDistance;
+            }
         }
         else
         {
@@ -447,6 +570,7 @@ public class OrbitCamera : MonoBehaviour
             recovering = false;
             extending = false;
             Obstructed = false;
+            ResetTight();
         }
         if (Blend <= 0f) position = tpPosition;
         else if (Blend >= 1f) position = EyePoint();

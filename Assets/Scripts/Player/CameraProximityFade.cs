@@ -66,7 +66,8 @@ public class CameraProximityFade : MonoBehaviour
     {
         if (orbit == null || !orbit.enabled || orbit.target != transform) return 0f;
         if (orbit.Mode != OrbitCamera.ViewMode.ThirdPerson || orbit.Blend > 0f || orbit.CurrentDistance < 0f) return 0f;
-        return FadeForDistance(orbit.CurrentDistance);
+        // Dar yer kadrajında karakter kadrajın yanındadır, görüşü kapatmaz: opak kalır
+        return FadeForDistance(orbit.CurrentDistance) * (1f - orbit.ShoulderClearance);
     }
 
     private void LateUpdate()
