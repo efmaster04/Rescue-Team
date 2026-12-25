@@ -10,7 +10,7 @@ using UnityEngine;
 //  - Yaklaşınca renderer'ların sharedMaterials dizisi çalışma zamanı kopyalarıyla değişir; asset'e yazılmaz, Play dışında çalışmaz.
 //    Kopyalar bileşenle birlikte yok edilir (sahne geçişinde sızmaz); statik durum tutulmaz (domain reload kapalı).
 //  - FP'de ve V geçişinde (Blend > 0) hedef 0: birinci şahıs gövdesi tam görünür, baş gizleme (FirstPersonBody) bağımsız kalır.
-//  - Elde taşınanlar da dahil: oyuncunun altındakiler (CarryableItem) ve kökte duran HeldValuable / HeldCone / HeldCoil / Piggyback;
+//  - Elde taşınanlar da dahil: oyuncunun altındakiler (CarryableItem) ve kökte duran HeldValuable / HeldCone / HeldCoil / HeldProp / Piggyback;
 //    elden çıkan aynı kare kaynak malzemesine döner. CarryableItem.UpdateHandVisibility yalnız shadowCastingMode yazar, çakışmaz.
 //  - URP Lit dışı ya da saydam malzemeler olduğu gibi kalır (dönüşecek karşılığı yok).
 // LateUpdate 450: OrbitCamera (-50) mesafeyi, köprü (CompanyPlayerBridge.LateUpdate) eldeki eşyayı, FirstPersonBody (400) başı
@@ -31,11 +31,16 @@ public class CameraProximityFade : MonoBehaviour
     public float minVisibility = 0.12f;
     [Tooltip("Saydamlığın saniyedeki en yüksek değişimi. Uzaklık sıçrasa da (V geçişi, ışınlanma) görüntü sıçramaz: 6/sn ≈ 0.17 sn, V geçişinden (0.25 sn) kısa.")]
     public float fadeSpeed = 6f;
+    [Tooltip("Kadraja sığmayan karakterin gizlenme hızı (1/sn): kesik kask görünmeden kaybolsun.")]
+    public float hideSpeed = 12f;
 
     // 0 = opak (kaynak malzemeler), 1 = en saydam
     public float CurrentFade { get; private set; }
+    // Dar yerde kadraja sığmayan (kesik kask lekesi) karakter: 0 = görünür, 1 = hiç çizilmez. Yarı saydam bırakılmaz: ekranın
+    // köşesinde kesik bir hayalet, karakterin yerini anlatmadan görüşü kirletir. Gölgesi kalır.
+    public float CurrentHide { get; private set; }
     // Bu karede uygulanan görünürlük (1 = tam)
-    public float Visibility { get { return Mathf.Lerp(1f, minVisibility, CurrentFade); } }
+    public float Visibility { get { return Mathf.Lerp(1f, minVisibility, CurrentFade) * (1f - CurrentHide); } }
     // Kopya malzemeyle çizilen renderer sayısı (tanı, testler)
     public int FadedRendererCount { get { return originals.Count; } }
     public bool IsFaded(Renderer r) { return r != null && originals.ContainsKey(r); }
@@ -43,7 +48,7 @@ public class CameraProximityFade : MonoBehaviour
     private OrbitCamera orbit;
     private ThirdPersonPlayer player;
     private Shader fadeShader;
-    private bool shaderWarned;
+    private bool shaderWarned, hiding;
     private readonly Dictionary<Renderer, Material[]> originals = new Dictionary<Renderer, Material[]>();
     private readonly Dictionary<Material, Material> clones = new Dictionary<Material, Material>();
     private readonly List<Renderer> scratch = new List<Renderer>();
@@ -75,14 +80,18 @@ public class CameraProximityFade : MonoBehaviour
         // Hedef kalmadıysa (FP'ye tam geçti, kamera başkasına döndü) beklemeden opak; aksi halde hız sınırlı.
         bool active = orbit != null && orbit.enabled && orbit.target == transform && orbit.Blend < 1f;
         CurrentFade = active ? Mathf.MoveTowards(CurrentFade, TargetFade(), fadeSpeed * Time.deltaTime) : 0f;
-        if (CurrentFade <= 0f)
+        // Ya hep ya hiç: arada kalan değer köşede hayalet bırakır. İki eşik, sınırda yanıp sönmeyi önler.
+        float crowding = active && orbit.Mode == OrbitCamera.ViewMode.ThirdPerson && orbit.Blend <= 0f ? orbit.Crowding : 0f;
+        hiding = crowding > (hiding ? 0.2f : 0.35f);
+        CurrentHide = active ? Mathf.MoveTowards(CurrentHide, hiding ? 1f : 0f, hideSpeed * Time.deltaTime) : 0f;
+        if (CurrentFade <= 0f && CurrentHide <= 0f)
         {
             RestoreAll();
             return;
         }
         if (!ResolveShader())
         {
-            CurrentFade = 0f;
+            CurrentFade = CurrentHide = 0f;
             return;
         }
         SyncRenderers();
@@ -108,6 +117,7 @@ public class CameraProximityFade : MonoBehaviour
             if (player.HeldValuable != null) Collect(player.HeldValuable.transform);
             if (player.HeldCone != null) Collect(player.HeldCone.target != null ? player.HeldCone.target : player.HeldCone.transform); // görsel target altında
             if (player.HeldCoil != null) Collect(player.HeldCoil.transform);
+            if (player.HeldProp is Component prop && prop != null) Collect(prop.transform); // yangın söndürücü
             if (player.Piggyback != null) Collect(player.Piggyback.transform);
         }
         stale.Clear();
@@ -169,7 +179,8 @@ public class CameraProximityFade : MonoBehaviour
 
     private void OnDisable()
     {
-        CurrentFade = 0f;
+        CurrentFade = CurrentHide = 0f;
+        hiding = false;
         RestoreAll();
     }
 
