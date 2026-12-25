@@ -15,8 +15,10 @@ using Object = UnityEngine.Object;
 public static class IndoorCameraVerify
 {
     private const string StageKey = "IndoorCameraVerify.Stage";
-    private const string ShotPrefix = "C:/tmp/yangin_kamera2_";
+    private const string ShotPrefix = "C:/tmp/yangin_kamera3_";
     private const float Dt = 1f / 60f;
+    // Merdivende kaskın ekran alanı üst sınırı: duruşta ve yürürken; yürürken karakterin gizlenebileceği kare payı
+    private const float StairHeadArea = 0.06f, StairWalkHeadArea = 0.07f, StairWalkHidden = 0.08f;
 
     private static int fails, lastFrame;
     private static double started;
@@ -104,6 +106,7 @@ public static class IndoorCameraVerify
         public float Cover;      // karakterin ekranda kapladığı oran (baş küresi + gövde kapsülü)
         public bool CenterClear; // ekranın orta bölgesi karakterle kapanmıyor (ya da karakter oraya saydam)
         public bool InWall;      // kamera bir duvarın içinde
+        public float HeadArea;   // yalnız kasklı başın ekranda kapladığı oran
         public float HeadIn;     // baş (kask) küresinin kadrajdaki oranı
         public int Shoulders;    // kadrajda ve duvarsız görünen omuz sayısı
         public float ToolIn;     // eldeki tüpün kadrajdaki oranı (-1 = elde yok)
@@ -113,7 +116,7 @@ public static class IndoorCameraVerify
 
         public override string ToString()
         {
-            return "uzaklık " + F(Distance) + " m, görünürlük " + F(Visibility) + ", kadrajda " + F(InFrame) + ", kapladığı " + F(Cover) + ", orta açık " + CenterClear + ", baş " + F(HeadIn) + ", omuz " + Shoulders + (ToolIn >= 0f ? ", tüp " + F(ToolIn) : "") + (InWall ? ", DUVARIN İÇİNDE" : "");
+            return "uzaklık " + F(Distance) + " m, görünürlük " + F(Visibility) + ", kadrajda " + F(InFrame) + ", kapladığı " + F(Cover) + ", orta açık " + CenterClear + ", kask alanı %" + (HeadArea * 100f).ToString("F1") + ", baş " + F(HeadIn) + ", omuz " + Shoulders + (ToolIn >= 0f ? ", tüp " + F(ToolIn) : "") + (InWall ? ", DUVARIN İÇİNDE" : "");
         }
     }
 
@@ -180,6 +183,12 @@ public static class IndoorCameraVerify
                 if (Mathf.Abs(u - 0.5f) < 0.1f && Mathf.Abs(v - 0.5f) < 0.1f) center++;
             }
         s.Cover = covered / (float)(nx * ny);
+        int headHits = 0;
+        const int hx = 96, hy = 54;
+        for (int x = 0; x < hx; x++)
+            for (int y = 0; y < hy; y++)
+                if (RaySegment(view.ViewportPointToRay(new Vector3((x + 0.5f) / hx, (y + 0.5f) / hy, 0f)), head, head) < 0.3f) headHits++;
+        s.HeadArea = headHits / (float)(hx * hy);
         s.CenterClear = center == 0;
         s.InWall = Physics.OverlapSphere(eye, 0.05f, ~0, QueryTriggerInteraction.Ignore).Any(c => orbit.IsObstruction(c));
         return s;
@@ -216,7 +225,7 @@ public static class IndoorCameraVerify
     // ---- Senaryo ----
 
     // Shoulder: klasik omuz üstü kadraj zorunlu (bütün baş + iki omuz). Closed: daire kapıları kapalı. Tool: tüp elde.
-    private struct Pose { public string Name, Shot; public Vector3 At, Dir; public float Pitch; public bool Shoulder, Closed, Tool; }
+    private struct Pose { public string Name, Shot; public Vector3 At, Dir; public float Pitch; public bool Shoulder, Closed, Tool, Stairs; }
 
     private static readonly Pose[] Poses =
     {
@@ -227,12 +236,18 @@ public static class IndoorCameraVerify
         new Pose { Name = "koridorda karşı kapıya bakar", At = new Vector3(3f, 6.3f, 6.4f), Dir = new Vector3(0f, 1f, 0f), Pitch = 14f },
         new Pose { Name = "koridorda sırtı duvarda", At = new Vector3(4.6f, 5.2f, 6.4f), Dir = new Vector3(0f, 1f, 0f), Pitch = 14f },
         new Pose { Name = "koridor boyunca", At = new Vector3(-0.5f, 6.1f, 6.4f), Dir = new Vector3(1f, 0f, 0f), Pitch = 14f },
-        new Pose { Name = "merdiven sahanlığı, aşağı döner", Shot = "merdiven", Shoulder = true, At = new Vector3(-0.8f, 11f, 4.8f), Dir = new Vector3(0f, -1f, 0f), Pitch = 14f },
-        new Pose { Name = "merdiven sahanlığı, yana bakar", Shoulder = true, At = new Vector3(1f, 10.9f, 4.8f), Dir = new Vector3(-1f, 0f, 0f), Pitch = 14f },
-        new Pose { Name = "merdiven kolunda yukarı", At = new Vector3(0.85f, 8.7f, 4.05f), Dir = new Vector3(0f, 1f, 0f), Pitch = 10f },
+        new Pose { Name = "merdiven sahanlığı, aşağı döner", Shot = "merdiven_sahanlik", Shoulder = true, Stairs = true, At = new Vector3(-0.8f, 11f, 4.8f), Dir = new Vector3(0f, -1f, 0f), Pitch = 14f },
+        new Pose { Name = "merdiven sahanlığı, yana bakar", Shoulder = true, Stairs = true, At = new Vector3(1f, 10.9f, 4.8f), Dir = new Vector3(-1f, 0f, 0f), Pitch = 14f },
         new Pose { Name = "koridorda kapılar kapalı, karşı kapıya bakar", Shot = "koridor_dar", Closed = true, Shoulder = true, At = new Vector3(3f, 6.1f, 6.4f), Dir = new Vector3(0f, 1f, 0f), Pitch = 14f },
         new Pose { Name = "oda girişi, tüp elde", Shot = "tup_elde", Tool = true, Shoulder = true, At = new Vector3(3f, 4.15f, 6.4f), Dir = new Vector3(1f, -1.65f, 0f), Pitch = 14f },
-        new Pose { Name = "merdiven sahanlığı, tüp elde", Tool = true, Shoulder = true, At = new Vector3(-0.8f, 11f, 4.8f), Dir = new Vector3(0f, -1f, 0f), Pitch = 14f },
+        new Pose { Name = "merdiven sahanlığı, tüp elde", Stairs = true, Tool = true, Shoulder = true, At = new Vector3(-0.8f, 11f, 4.8f), Dir = new Vector3(0f, -1f, 0f), Pitch = 14f },
+        new Pose { Name = "alt kolda çıkış", Stairs = true, At = new Vector3(0.85f, 8.7f, 4.05f), Dir = new Vector3(0f, 1f, 0f), Pitch = 10f },
+        new Pose { Name = "alt kolda iniş", Shot = "merdiven_inis", Stairs = true, At = new Vector3(0.85f, 8.7f, 4.05f), Dir = new Vector3(0f, -1f, 0f), Pitch = 20f },
+        new Pose { Name = "üst kolda çıkış", Shot = "merdiven_cikis", Stairs = true, At = new Vector3(-0.8f, 8.7f, 5.7f), Dir = new Vector3(0f, -1f, 0f), Pitch = 10f },
+        new Pose { Name = "üst kolda iniş", Stairs = true, At = new Vector3(-0.8f, 8.7f, 5.7f), Dir = new Vector3(0f, 1f, 0f), Pitch = 20f },
+        new Pose { Name = "sahanlık ortası, aşağı döner", Stairs = true, At = new Vector3(0.2f, 10.7f, 4.8f), Dir = new Vector3(0f, -1f, 0f), Pitch = 14f },
+        new Pose { Name = "sahanlıkta alt kola bakar", Stairs = true, At = new Vector3(0.85f, 11f, 4.8f), Dir = new Vector3(0f, -1f, 0f), Pitch = 20f },
+        new Pose { Name = "sahanlıkta öbür yana bakar", Stairs = true, At = new Vector3(-0.8f, 10.9f, 4.8f), Dir = new Vector3(1f, 0f, 0f), Pitch = 14f },
     };
 
     private static void SetDoors(bool open)
@@ -247,12 +262,18 @@ public static class IndoorCameraVerify
     private static Dictionary<HazardDoor, bool> doors; // kapı → sahnedeki ilk durumu
 
     // Tüpü gerçek alma yoluyla ele verir / bıraktırır
+    private static Vector3 toolHome;
     private static void HoldTool(bool hold)
     {
         var tool = GameObject.Find(YanginSceneBuilder.LevelName + "/" + YanginSceneBuilder.PropsName + "/" + YanginSceneBuilder.ExtinguisherPrefix + "2").GetComponent<Extinguisher>();
         if ((player.HeldProp != null) == hold) return;
-        if (hold) tool.transform.position = player.transform.position + player.transform.forward * 0.5f;
+        if (hold)
+        {
+            toolHome = tool.transform.position;
+            tool.transform.position = player.transform.position + player.transform.forward * 0.5f;
+        }
         tool.Use(player);
+        if (!hold) tool.transform.position = toolHome; // merdivende kalırsa yürüyüşün yolunu kapatır
         Check((player.HeldProp != null) == hold, hold ? "tüp ele alındı" : "tüp bırakıldı");
     }
 
@@ -304,8 +325,10 @@ public static class IndoorCameraVerify
             bool seen = after.Cover >= 0.02f || orbit.TightBlend < 0.5f || orbit.CurrentDistance < 0.35f;
             bool shown = after.Visibility > 0.99f || after.Visibility < 0.05f; // yarı saydam hayalet yok
             bool classic = !pose.Shoulder || after.HeadIn > 0.95f && after.Shoulders == 2 && after.Visibility > 0.99f && after.Cover >= 0.03f && after.Cover <= 0.25f;
+            // Merdiven: kask küçük, bütünüyle görünür ve ekran ortası (nişan) açık
+            bool stair = !pose.Stairs || after.HeadArea <= StairHeadArea && after.CenterClear && after.HeadIn > 0.95f && after.Shoulders == 2 && after.Visibility > 0.99f;
             bool tool = !pose.Tool || after.ToolIn > 0.6f;
-            Check(framed && seen && shown && classic && tool && after.Clean && after.Cover < 0.3f && !after.InWall,
+            Check(framed && seen && shown && classic && stair && tool && after.Clean && after.Cover < 0.3f && !after.InWall,
                 pose.Name + " SONRA: " + after + ", omuz " + F(orbit.ShoulderOffset) + " m, yukarı " + F(orbit.RaiseOffset) + " m, geri " + F(orbit.CurrentDistance) + " m");
             if (pose.Shot != null) foreach (var o in Capture(pose.Shot)) yield return o;
         }
@@ -322,25 +345,34 @@ public static class IndoorCameraVerify
                 foreach (var o in Track(name + " içinde 360° dönüş (90°/sn)", 4f, tight, _ => orbit.Yaw += 90f * Dt)) yield return o;
             }
 
-        // Koridordan odaya yürüyüş
+        // Yürüyüşler: koridordan odaya; 1. kattan 2. kata merdiven (alt kol, sahanlık, üst kol) ve tersi
+        var stairs = new[] { new Vector3(0f, 6.1f, 3.2f), new Vector3(0.85f, 6.6f, 3.2f), new Vector3(0.85f, 10.9f, 4.8f), new Vector3(-0.85f, 10.9f, 4.8f), new Vector3(-0.85f, 6.6f, 6.4f), new Vector3(0f, 6.1f, 6.4f) };
+        foreach (var (name, points, seconds) in new[]
+        {
+            ("koridordan odaya yürüyüş", new[] { new Vector3(0f, 6.1f, 6.4f), new Vector3(3f, 6.1f, 6.4f), new Vector3(3f, 4f, 6.4f), new Vector3(2.4f, 1.2f, 6.4f) }, 6f),
+            ("merdiven çıkışı yürüyüşü", stairs, 9f),
+            ("merdiven inişi yürüyüşü", stairs.Reverse().ToArray(), 9f),
+        })
         foreach (bool tight in new[] { false, true })
         {
             orbit.tightFraming = tight;
-            foreach (var o in Stand(new Vector3(0f, 6.1f, 6.4f), new Vector3(1f, 0f, 0f), 14f)) yield return o;
-            var route = new[] { new Vector3(3f, 6.1f, 6.4f), new Vector3(3f, 4f, 6.4f), new Vector3(2.4f, 1.2f, 6.4f) }.Select(Bolum1Coordinates.ToUnity).ToArray();
+            Vector3 first = points[1] - points[0];
+            first.z = 0f;
+            foreach (var o in Stand(points[0], first, 14f)) yield return o;
+            var route = points.Skip(1).Select(Bolum1Coordinates.ToUnity).ToArray();
             int leg = 0;
-            foreach (var o in Track("koridordan odaya yürüyüş", 6f, tight, _ =>
+            foreach (var o in Track(name, seconds, tight, _ =>
             {
                 Vector3 to = route[Mathf.Min(leg, route.Length - 1)] - player.transform.position;
                 to.y = 0f;
-                if (to.magnitude < 0.12f) leg++;
+                if (to.magnitude < (stairs.Contains(points[0]) ? 0.3f : 0.12f)) leg++;
                 bool walking = leg < route.Length;
                 // Oyuncunun faresi gibi: hedef yöne saniyede en çok 180° döner
                 if (walking) orbit.Yaw = Mathf.MoveTowardsAngle(orbit.Yaw, Quaternion.LookRotation(to).eulerAngles.y, 180f * Dt);
                 player.SetMoveInput(walking ? new Vector2(0f, 1f) : Vector2.zero);
             })) yield return o;
             player.SetMoveInput(Vector2.zero);
-            Check(leg >= route.Length, "yürüyüş odada bitti");
+            Check(leg >= route.Length, name + " bitti");
         }
     }
 
@@ -348,7 +380,7 @@ public static class IndoorCameraVerify
     private static IEnumerable<object> Track(string name, float seconds, bool tight, Action<float> act)
     {
         int frames = 0, wall = 0, lost = 0, veiled = 0, covered = 0, centered = 0, cut = 0, hidden = 0, hiddenWithRoom = 0;
-        float maxStep = 0f, minDistance = float.MaxValue;
+        float maxStep = 0f, minDistance = float.MaxValue, maxHead = 0f, headSum = 0f;
         Vector3 Local() { return view.transform.position - player.transform.position; }
         Vector3 last = Local();
         for (float t = 0f; t < seconds; t += Dt)
@@ -367,15 +399,19 @@ public static class IndoorCameraVerify
             if (hides && orbit.CurrentDistance > 0.5f) hiddenWithRoom++;
             if (s.Cover > 0.35f) covered++;
             if (!s.Clean && s.Cover > 0.05f && s.Visibility > 0.5f) cut++;
+            float shownHead = s.Visibility < 0.05f ? 0f : s.HeadArea;
+            maxHead = Mathf.Max(maxHead, shownHead);
+            headSum += shownHead;
             minDistance = Mathf.Min(minDistance, s.Distance);
             maxStep = Mathf.Max(maxStep, Vector3.Distance(Local(), last));
             last = Local();
         }
         string result = name + (tight ? " SONRA" : " ÖNCE") + ": duvarda " + wall + ", kadraj dışı " + lost + ", saydam " + veiled + ", ekranı kaplıyor " + covered + ", ortayı kapatıyor " + centered + ", kesik kask " + cut + ", gizli " + hidden + " (yer varken " + hiddenWithRoom + ")"
-            + " / " + frames + " kare; en yakın " + F(minDistance) + " m, karede en büyük kayma " + F(maxStep) + " m";
+            + " / " + frames + " kare; kask alanı ortalama %" + (headSum / frames * 100f).ToString("F1") + ", en çok %" + (maxHead * 100f).ToString("F1") + "; en yakın " + F(minDistance) + " m, karede en büyük kayma " + F(maxStep) + " m";
         if (!tight) { Info(result); stepBefore = maxStep; yield break; }
         // Köşe kasası araya girince ani yaklaşma eski kamerada da var (duvarın içini göstermemek için); yeni kadraj artırmamalı
-        Check(wall == 0 && cut <= frames * 0.03f && hiddenWithRoom <= frames * 0.04f && lost <= frames * 0.05f && veiled <= frames * 0.1f && covered <= frames * 0.1f && centered <= frames * 0.15f && maxStep <= Mathf.Max(0.6f, stepBefore + 0.05f), result);
+        bool stairWalk = !name.StartsWith("merdiven") || maxHead <= StairWalkHeadArea && hidden <= frames * StairWalkHidden;
+        Check(stairWalk && wall == 0 && cut <= frames * 0.03f && hiddenWithRoom <= frames * 0.04f && lost <= frames * 0.05f && veiled <= frames * 0.1f && covered <= frames * 0.1f && centered <= frames * 0.15f && maxStep <= Mathf.Max(0.6f, stepBefore + 0.05f), result);
     }
 
     // Oyunun kendi kamerası. Batchmode'da GPU Resident Drawer ısınmadan görüntü bozuk çıkar (YanginVerify.Capture ile aynı kural).
