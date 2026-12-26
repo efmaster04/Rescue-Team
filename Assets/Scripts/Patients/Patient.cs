@@ -47,6 +47,8 @@ public class Patient : MonoBehaviour
     public bool startSeated;
     [Tooltip("Kaya çıkıntısındaki hasta: yalnız bu hasta, yalnız çıkıntıdayken sırta alınabilir (D2 kararı 5).")]
     public bool onLedge;
+    [Tooltip("Baygın sakin (yangın): yerde ya da düşmüşken her yerden, kaç kez olursa olsun sırta alınabilir.")]
+    public bool piggybackAnywhere;
 
     // Animator durum adları (Bolum1AnimBuilder kurar)
     public const string StateSit = "Sit", StateDraggedOut = "DraggedOut", StateRider = "Rider";
@@ -60,8 +62,8 @@ public class Patient : MonoBehaviour
     public Vector3 Position { get { return hips != null ? hips.position : transform.position; } }
 
     public bool CanBePickedUp { get { return State == PatientState.LyingGround || State == PatientState.Ragdoll; } }
-    // Sırta alınabilir mi: yalnız çıkıntıdaki hasta, yerde yatarken (D2 kararı 5).
-    public bool CanPiggyback { get { return onLedge && State == PatientState.LyingGround; } }
+    // Sırta alınabilir mi: çıkıntıdaki hasta yerde yatarken (D2 kararı 5) ya da piggybackAnywhere açık hasta.
+    public bool CanPiggyback { get { return onLedge && State == PatientState.LyingGround || piggybackAnywhere && CanBePickedUp; } }
     // Minibüsten çekilirken (DraggedOut oynuyor)
     public bool BeingExtracted { get; private set; }
     public bool IsAboard { get { return State == PatientState.InAmbulance || State == PatientState.Rescued; } }

@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 
 namespace RescueHazards
@@ -12,9 +11,8 @@ namespace RescueHazards
         private const float MaxCatchUpSeconds = 1f;
         // Ağız hizası kapsül tepesinin bu kadar altıdır. Eğikken (tepe ~1.02 m) en yoğun dumanın alt kenarının (0.95 m) altında kalır.
         private const float HeadBelowTop = 0.12f;
-        private static readonly int KindCount = Enum.GetValues(typeof(EnvDamage)).Length;
 
-        private readonly float[] worst = new float[KindCount]; // tür başına en yüksek hasar (can/sn)
+        private readonly float[] worst = new float[HazardVolumes.KindCount]; // tür başına en yüksek hasar (can/sn)
         private ThirdPersonPlayer player;
         private PlayerHealth health;
         private CharacterController body;
@@ -63,13 +61,7 @@ namespace RescueHazards
         {
             DamagePerSecond = 0f;
             if (player == null || health == null || !player.enabled || player.IsDown) return;
-            Array.Clear(worst, 0, worst.Length);
-            Vector3 head = HeadPoint;
-            HazardVolumes.Prune();
-            var volumes = HazardVolumes.All;
-            for (int i = 0; i < volumes.Count; i++)
-                if (HazardRegistry.Alive(volumes[i]) && volumes[i].Sample(head, out EnvDamage kind, out float rate))
-                    worst[(int)kind] = Mathf.Max(worst[(int)kind], rate);
+            HazardVolumes.Sample(HeadPoint, worst);
 
             float strongest = 0f;
             for (int k = 0; k < worst.Length; k++)

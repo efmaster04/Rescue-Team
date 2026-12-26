@@ -1002,6 +1002,8 @@ public class PlayerInteraction : MonoBehaviour
             if (p == null || !p.CanPiggyback) continue;
             float d = Vector3.Distance(me, p.Position);
             if (d > piggybackRange || d >= best) continue;
+            // Bina içi: duvarın ya da kapalı kapının arkasındaki sakin alınamaz
+            if (p.piggybackAnywhere && GroundProbe.LineBlocked(me + Vector3.up * ChestHeight, p.Position + Vector3.up * 0.2f)) continue;
             if (player.Rope == null && !Facing(p.Position)) { FacingRejections++; continue; } // U3 yüz kuralı (halattayken yön halattan)
             best = d; PiggybackTarget = p;
         }

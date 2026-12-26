@@ -139,6 +139,10 @@ public static class YanginHudVerify
         if (!Check(huds.Length == 1 && hud.player == player && hud.ScreenCanvas.renderMode == RenderMode.ScreenSpaceOverlay, "sahnede oyuncuya bağlı tek PlayerHud var")) yield break;
         Check(!new GameObject("DefaultCamera").AddComponent<OrbitCamera>().resetViewOnRespawn, "yeniden doğunca kamera dönüşü varsayılan kapalı (öbür sahneler eski davranışta)");
         Object.Destroy(GameObject.Find("DefaultCamera"));
+        // Bu betik ekranı tek başına dener; görevin yazdığı satırlar YanginMissionVerify'dadır
+        Object.FindAnyObjectByType<YanginMissionHud>().enabled = false;
+        foreach (string key in new[] { "rescued", "inside", "time", "lost", "carried" }) hud.RemoveLine(key);
+        hud.ShowNotice("", 0f);
 
         // Overlay kanvası dokuya çizilmez: görüntü için aynı kanvas oyun kamerasına bağlanır
         var target = new RenderTexture(1600, 900, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);

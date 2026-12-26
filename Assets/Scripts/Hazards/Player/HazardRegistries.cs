@@ -42,6 +42,18 @@ namespace RescueHazards
         // Kaydını silmeden yok edilen hacimleri listeden atar; örneklemeden önce çağrılır
         public static void Prune() => all.RemoveAll(HazardRegistry.IsDestroyed);
 
+        public static readonly int KindCount = System.Enum.GetValues(typeof(EnvDamage)).Length;
+
+        // Noktadaki hasar hızları (can/sn), tür başına bir değer. Aynı türden üst üste binen hacimler katlanmaz, en yükseği sayılır.
+        public static void Sample(Vector3 point, float[] ratePerKind)
+        {
+            System.Array.Clear(ratePerKind, 0, ratePerKind.Length);
+            Prune();
+            for (int i = 0; i < all.Count; i++)
+                if (HazardRegistry.Alive(all[i]) && all[i].Sample(point, out EnvDamage kind, out float rate))
+                    ratePerKind[(int)kind] = Mathf.Max(ratePerKind[(int)kind], rate);
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics() => all.Clear();
     }

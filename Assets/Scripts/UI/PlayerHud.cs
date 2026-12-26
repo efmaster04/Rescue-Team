@@ -37,6 +37,9 @@ public class PlayerHud : MonoBehaviour
     public Text DownLabel { get; private set; }
     public Image DamageEdge { get; private set; }
     public CenterReticle Reticle { get; private set; }
+    public GameObject ResultPanel { get; private set; }
+    public Text ResultTitle { get; private set; }
+    public Text ResultDetail { get; private set; }
     // Kızarmanın şu anki gücü (0..1)
     public float DamageAmount { get; private set; }
 
@@ -130,14 +133,27 @@ public class PlayerHud : MonoBehaviour
         PlaceLines();
     }
 
+    // Görev sonucu: ekran kararır, ortada başlık ve ayrıntı kalır. Görev bitince bir kez çağrılır.
+    public void ShowResult(string title, string detail, bool success)
+    {
+        ResultTitle.text = title;
+        ResultTitle.color = success ? new Color(0.6f, 1f, 0.6f) : new Color(1f, 0.6f, 0.55f);
+        ResultDetail.text = detail;
+        ResultPanel.SetActive(true);
+    }
+
+    public void HideResult() { ResultPanel.SetActive(false); }
+
     private void PlaceLines()
     {
         for (int i = 0; i < lineKeys.Count; i++) lines[lineKeys[i]].rectTransform.anchoredPosition = new Vector2(-40f, -30f - 50f * i);
     }
 
     private void OnNotice(string message) { ShowNotice(message, noticeSeconds); }
-    public void ShowNotice(string message, float seconds)
+    public void ShowNotice(string message, float seconds) { ShowNotice(message, seconds, WarningColor); }
+    public void ShowNotice(string message, float seconds, Color color)
     {
+        NoticeText.color = color;
         notice = message;
         noticeUntil = Time.time + seconds;
     }
@@ -171,12 +187,13 @@ public class PlayerHud : MonoBehaviour
 
         // Elde alet varken büyük artı (nereye püskürteceği), yoksa her sahnedeki orta nokta
         Reticle.Refresh(tool != null || combat != null && combat.Aiming, !have || down);
-        HintText.text = interaction != null && !down ? interaction.CurrentHint : "";
+        bool result = ResultPanel.activeSelf; // sonuç ekranında ipucu ve sayaç yazıyı bölmesin
+        HintText.text = interaction != null && !down && !result ? interaction.CurrentHint : "";
         HintText.color = interaction != null && interaction.HintIsWarning ? MissionHud.WarningHintColor : Color.white;
         NoticeText.text = Time.time < noticeUntil ? notice : "";
 
         float remaining = health != null ? health.RespawnRemaining : -1f;
-        DownLabel.text = !down ? "" : remaining >= 0f ? DownPrefix + Mathf.CeilToInt(remaining) + " sn" : DownText;
+        DownLabel.text = !down || result ? "" : remaining >= 0f ? DownPrefix + Mathf.CeilToInt(remaining) + " sn" : DownText;
 
         damagePulse = Mathf.MoveTowards(damagePulse, 0f, Time.deltaTime / Mathf.Max(0.05f, damageFadeSeconds));
         float steady = health == null ? 0f : down ? 0.6f : 0.5f * Mathf.InverseLerp(lowHealth, 0f, fraction);
@@ -242,6 +259,13 @@ public class PlayerHud : MonoBehaviour
         DownLabel = MakeText("Down", root, new Vector2(0.5f, 0.5f), new Vector2(0f, 180f), new Vector2(1200f, 70f), 48, TextAnchor.MiddleCenter);
         DownLabel.color = new Color(1f, 0.8f, 0.5f);
         Reticle = CenterReticle.Create(root);
+
+        var resultPanel = MakeImage("Result", root, new Color(0f, 0f, 0f, 0.6f));
+        Stretch(resultPanel.rectTransform, 0f);
+        ResultPanel = resultPanel.gameObject;
+        ResultTitle = MakeText("Title", ResultPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, 110f), new Vector2(1600f, 110f), 84, TextAnchor.MiddleCenter);
+        ResultDetail = MakeText("Detail", ResultPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0f, -70f), new Vector2(1600f, 240f), 44, TextAnchor.MiddleCenter);
+        ResultPanel.SetActive(false);
     }
 
     // Kenarda opak, ortada saydam: ekran ortası (nişan) hiç kapanmaz

@@ -118,7 +118,11 @@ public class PlayerInputReader : MonoBehaviour
             if (interaction != null) interaction.Interact();
             InteractPressed?.Invoke();
         }
-        if (restart.WasPressedThisFrame() && MissionDirector.Instance != null) MissionDirector.Instance.RequestRestart();
+        if (restart.WasPressedThisFrame())
+        {
+            if (MissionDirector.Instance != null) MissionDirector.Instance.RequestRestart();
+            else if (FieldMission.Current is IRestartableMission mission) mission.RequestRestart();
+        }
         // U4: savunma
         if (combat == null && player != null) combat = player.GetComponent<PlayerCombat>();
         if (combat != null)

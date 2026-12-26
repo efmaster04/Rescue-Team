@@ -28,6 +28,7 @@ public static class YanginSceneBuilder
     public const string PropsName = "Props", ExtinguisherPrefix = "Extinguisher_F", ExtinguisherModel = "Assets/Models/Props/FireExtinguisher/SM_FireExtinguisher.fbx";
     public const int ExtinguisherCount = 4;
     public const string PlayerName = "Player_RescueCrew", CameraName = "Main Camera", HudName = "PlayerHud";
+    public const string MissionName = "RescueMission", DeliveryName = "DeliveryArea";
     public const float KillBelowY = -6f; // yol y = -0.12; oyun alanının altı boşluk
 
     // Kapı FBX'i sahneye bütün hâlde konmaz; kanatları Doors altında kullanılır.
@@ -93,6 +94,7 @@ public static class YanginSceneBuilder
 
         BuildSun();
         BuildPlayer(scene, others.Find("PlayerSpawn"));
+        BuildMission(markers, residents, others.Find(DeliveryName), GameObject.Find(HudName).GetComponent<PlayerHud>());
         // Bölüm 1 sahnesi açılıp kapandı; ortam ayarı etkin sahneye en son yazılır.
         SceneManager.SetActiveScene(scene);
         ApplyEnvironment();
@@ -395,6 +397,125 @@ public static class YanginSceneBuilder
             }
             if (changed) so.ApplyModifiedPropertiesWithoutUndo();
         }
+    }
+
+    // ---- Görev: baygın sakinler ve teslim alanı ----
+
+    // Kurtarılacak sakinler: işaret, hasta modeli, işaretten kayma (Blender, m) ve baş yönü. Kayma, gövdeyi odanın yangın
+    // düğümünden uzak tutar: oda tutuşunca sakin alevin içinde kalmaz, oyuncuya süre kalır.
+    // Resident_01 (zemin kat) kullanılmaz: sakinler 1. ve 2. kattadır.
+    private struct ResidentSpot
+    {
+        public string Marker, Patient;
+        public Vector2 Offset, Head;
+        public ResidentSpot(string marker, string patient, Vector2 offset, Vector2 head) { Marker = marker; Patient = patient; Offset = offset; Head = head; }
+    }
+    private static readonly ResidentSpot[] ResidentSpots =
+    {
+        new ResidentSpot("Resident_02", "Tourist", Vector2.zero, Vector2.left),
+        new ResidentSpot("Resident_03", "Elder", new Vector2(-0.6f, 1.1f), Vector2.left),
+        new ResidentSpot("Resident_04", "Civilian", new Vector2(0.6f, -0.2f), Vector2.right),
+        new ResidentSpot("Resident_05", "Elder", Vector2.zero, Vector2.left),
+        new ResidentSpot("Resident_06", "Tourist", new Vector2(-0.6f, 1.1f), Vector2.left),
+        new ResidentSpot("Resident_07", "Civilian", new Vector2(0.6f, 1.1f), Vector2.right), // yanan salonun karşısındaki oda
+    };
+
+    private static void BuildMission(Dictionary<string, object> markers, Transform residentMarkers, Transform delivery, PlayerHud hud)
+    {
+        var root = new GameObject(MissionName);
+        var residents = new List<YanginResident>();
+        foreach (var spot in ResidentSpots) residents.Add(BuildResident(residentMarkers.Find(spot.Marker), spot));
+
+        var bounds = Bolum1Coordinates.Obj(Bolum1Coordinates.Obj(markers, DeliveryName), "bounds");
+        Vector3 size = Bolum1Coordinates.Vec3(bounds, "max") - Bolum1Coordinates.Vec3(bounds, "min");
+        var mission = root.AddComponent<YanginMission>();
+        mission.residents = residents.ToArray();
+        mission.deliveryArea = delivery;
+        mission.deliverySize = new Vector3(size.x, size.z, size.y); // Blender Z = Unity Y
+        mission.deliverySlots = BuildDeliveryArea(delivery, mission.deliverySize, residents.Count);
+        root.AddComponent<YanginToolReturn>();
+        var view = root.AddComponent<YanginMissionHud>();
+        view.mission = mission;
+        view.hud = hud;
+    }
+
+    // Patient kökü sahnede ebeveynsiz yatar (Patient.LieOnGround da ayırır).
+    private static YanginResident BuildResident(Transform marker, ResidentSpot spot)
+    {
+        string path = Bolum1AmbulanceBuilder.PatientPrefabPath(spot.Patient);
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+        if (prefab == null) throw new Exception("Hasta prefab'ı bulunamadı: " + path);
+        var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+        go.name = "Person_" + spot.Marker;
+        var patient = go.GetComponent<Patient>();
+        patient.canWave = false; // baygın: el sallamaz
+        patient.displayName = "Sakin";
+        patient.piggybackAnywhere = true;
+        Vector3 hipsInRoot = go.transform.InverseTransformPoint(patient.hips.position);
+        Patient.LiePoseInFrame(hipsInRoot, patient.hipsToBack, out Vector3 localPosition, out Quaternion localRotation);
+        Vector3 at = marker.position + Bolum1Coordinates.ToUnity(spot.Offset);
+        Quaternion frame = Quaternion.LookRotation(Bolum1Coordinates.ToUnity(spot.Head), Vector3.up);
+        go.transform.SetPositionAndRotation(at + frame * localPosition, frame * localRotation);
+        PrefabUtility.RecordPrefabInstancePropertyModifications(patient);
+        PrefabUtility.RecordPrefabInstancePropertyModifications(go.transform);
+        return go.AddComponent<YanginResident>();
+    }
+
+    // Yolda beyaz çerçeve, giriş tarafında beyaz zeminde yeşil haç, arkada sakin sayısı kadar minder. Yazı yok, collider yok.
+    private static Transform[] BuildDeliveryArea(Transform area, Vector3 size, int slotCount)
+    {
+        const float line = 0.14f, slotLength = 1.9f;
+        var white = FlatMaterial("M_YanginDelivery_White", new Color(0.93f, 0.93f, 0.9f));
+        var green = FlatMaterial("M_YanginDelivery_Green", new Color(0.05f, 0.62f, 0.27f));
+        var mat = FlatMaterial("M_YanginDelivery_Mat", new Color(0.2f, 0.45f, 0.62f));
+        float x = size.x * 0.5f, z = size.z * 0.5f;
+        Slab(area, "Frame_Front", new Vector3(0f, 0f, -z + line * 0.5f), new Vector2(size.x, line), 0.01f, white);
+        Slab(area, "Frame_Back", new Vector3(0f, 0f, z - line * 0.5f), new Vector2(size.x, line), 0.01f, white);
+        Slab(area, "Frame_Left", new Vector3(-x + line * 0.5f, 0f, 0f), new Vector2(line, size.z), 0.01f, white);
+        Slab(area, "Frame_Right", new Vector3(x - line * 0.5f, 0f, 0f), new Vector2(line, size.z), 0.01f, white);
+        // Bina Unity'de -Z yönündedir; haç o tarafta durur
+        var cross = new Vector3(0f, 0f, -z + 1.3f);
+        Slab(area, "Sign", cross, new Vector2(1.9f, 1.9f), 0.01f, white);
+        Slab(area, "Cross_A", cross, new Vector2(1.5f, 0.5f), 0.02f, green);
+        Slab(area, "Cross_B", cross, new Vector2(0.5f, 1.5f), 0.022f, green);
+
+        var slots = new Transform[slotCount];
+        float pitch = (size.x - 2f * line) / slotCount, slotZ = z - line - 0.1f - slotLength * 0.5f;
+        for (int i = 0; i < slotCount; i++)
+        {
+            var center = new Vector3((i - (slotCount - 1) * 0.5f) * pitch, 0f, slotZ);
+            Slab(area, "Mat_" + (i + 1), center, new Vector2(pitch - 0.2f, slotLength), 0.05f, mat);
+            slots[i] = Child(area, "Slot_" + (i + 1));
+            slots[i].localPosition = center + Vector3.up * 0.05f; // kalça noktası; baş +Z'de
+        }
+        return slots;
+    }
+
+    private static void Slab(Transform parent, string name, Vector3 center, Vector2 size, float height, Material material)
+    {
+        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        go.name = name;
+        UnityEngine.Object.DestroyImmediate(go.GetComponent<Collider>());
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = center + Vector3.up * height * 0.5f;
+        go.transform.localScale = new Vector3(size.x, height, size.y);
+        var renderer = go.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = material;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+    }
+
+    private static Material FlatMaterial(string name, Color color)
+    {
+        string path = ModelFolder + name + ".mat";
+        var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (m == null)
+        {
+            m = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            AssetDatabase.CreateAsset(m, path);
+        }
+        m.SetColor("_BaseColor", color);
+        m.SetFloat("_Smoothness", 0.1f);
+        return m;
     }
 
     // ---- Yardımcılar ----
