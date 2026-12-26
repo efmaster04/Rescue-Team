@@ -246,7 +246,7 @@ public static class FireSimVerify
             Check(runner.Views.Count == 21 && runner.Targets.Count == 21 && runner.Views[15].NodeId == "FireNode_16", "koşucu 21 görünüm ve 21 söndürme hedefi kurdu");
             var view = existing.GetComponentInChildren<FireNodeView>();
             Check(view != null && Vector3.Angle(view.transform.up, Vector3.up) < 0.1f && (view.transform.lossyScale - Vector3.one).magnitude < 0.01f, "hazır çocuk kullanıldı, görünüm dik ve 1:1");
-            Check(root.GetComponentsInChildren<FireNodeView>().Length == 25, "4 cephe alevi de kuruldu");
+            Check(root.GetComponentsInChildren<FireNodeView>().Length == 21 + 19, "19 cephe açıklığı (15 pencere, 4 balkon kapısı) kuruldu");
             Check(root.GetComponentsInChildren<Collider>().Length == 0, "collider eklenmedi");
 
             Vector3 Head(float h) => existing.position + new Vector3(1f, h, 1f);
@@ -301,7 +301,7 @@ public static class FireSimVerify
                 int full = view.ParticleCount;
                 Check(full > 10 && view.LightOn, tag + ": burn 1 → " + full + " parçacık, ışık açık");
                 foreach (var r in go.GetComponentsInChildren<ParticleSystemRenderer>())
-                    Check(r.enabled && r.sharedMaterial != null && r.sharedMaterial.shader.name.StartsWith("Universal Render Pipeline/Particles/") && r.sharedMaterial.shader.isSupported,
+                    Check(r.enabled && r.sharedMaterial != null && FireVisualAssets.IsCurrent(r.sharedMaterial) && r.sharedMaterial.shader.isSupported,
                         tag + ": " + r.name + " shader " + (r.sharedMaterial != null ? r.sharedMaterial.shader.name : "YOK"));
                 view.Apply(0f, 0f);
                 view.Simulate(10f, false);

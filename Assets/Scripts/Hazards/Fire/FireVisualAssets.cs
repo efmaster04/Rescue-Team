@@ -12,29 +12,33 @@ namespace RescueHazards
         public static Mesh FlameMesh => flameMesh != null ? flameMesh : flameMesh = BuildFlame();
         public static Mesh SmokeMesh => smokeMesh != null ? smokeMesh : smokeMesh = BuildSmoke();
 
-        public static Material CreateFlameMaterial()
-        {
-            // 1'in üstü renk: Bloom açık sahnede parlar, kapalı sahnede doygun kalır
-            return Create("M_Fire_Flame", new Color(1.5f, 1.35f, 1.2f), "Universal Render Pipeline/Particles/Unlit");
-        }
+        private const string ShaderName = "RescueTeam/FireParticle";
 
-        public static Material CreateSmokeMaterial()
-        {
-            var m = Create("M_Fire_Smoke", Color.white, "Universal Render Pipeline/Particles/Simple Lit", "Universal Render Pipeline/Particles/Unlit");
-            if (m != null && m.HasProperty("_SpecColor")) m.SetColor("_SpecColor", Color.black); // duman parlamaz
-            return m;
-        }
+        // Alev hafifçe 1'in üstünde: Bloom parlatır ama sarı taban beyaza patlamaz
+        public static Material CreateFlameMaterial() => Create("M_Fire_Flame", new Color(1.15f, 1.02f, 0.95f), true, 0.5f, 1.5f, 0.3f);
 
-        private static Material Create(string name, Color tint, params string[] shaders)
+        public static Material CreateSmokeMaterial() => Create("M_Fire_Smoke", Color.white, false, 0.8f, 2.2f, 0f);
+
+        // Köpük oyuncunun elinden çıkar: yalnız göze çok yakın kısmı açılır, oyuncunun önünde delik açılmaz
+        public static Material CreateFoamMaterial() => Create("M_Fire_Foam", Color.white, false, 0.45f, 1.3f, 1f);
+
+        // Sahneye eskiden gömülmüş materyal başka shader taşıyabilir; o zaman yenisi üretilir
+        public static bool IsCurrent(Material m) => m != null && m.shader != null && m.shader.name == ShaderName;
+
+        // near/far: kameradan bu aralıkta saydamlaşır (m); focusFloor: oyuncuyu kapatan pikselde kalan görünürlük
+        private static Material Create(string name, Color tint, bool unlit, float near, float far, float focusFloor)
         {
-            Shader shader = null;
-            foreach (string s in shaders)
-                if ((shader = Shader.Find(s)) != null) break;
+            Shader shader = Shader.Find(ShaderName);
             // Yedek: her build'de bulunan ve köşe rengini kullanan yerleşik shader; pembe kalmaz
             if (shader == null) shader = Shader.Find("Sprites/Default");
             if (shader == null) return null;
             var m = new Material(shader) { name = name };
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", tint);
+            if (shader.name != ShaderName) return m;
+            m.SetColor("_BaseColor", tint);
+            m.SetFloat("_Unlit", unlit ? 1f : 0f);
+            m.SetFloat("_FadeNear", near);
+            m.SetFloat("_FadeFar", far);
+            m.SetFloat("_FocusFloor", focusFloor);
             return m;
         }
 

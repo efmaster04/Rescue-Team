@@ -372,6 +372,7 @@ public class ThirdPersonPlayer : MonoBehaviour, ICarrier
         crouchBlend = 0f;
         ApplyCrouchLayer();
         Teleport(position, rotation);
+        if (cameraTransform != null && cameraTransform.TryGetComponent(out OrbitCamera orbit)) orbit.OnTargetRespawned(rotation);
     }
 
     // Kontrolü en az seconds boyunca askıya alır (ör. GetUp_FromBack kalkış animasyonu sürerken).

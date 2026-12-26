@@ -44,6 +44,14 @@ namespace RescueHazards
         public Vector3 SprayDirection { get; private set; } = Vector3.forward;
         public float SprayReach { get; private set; }     // eksen boyunca ilk duvara kadar (m)
         public Vector3 AimPoint { get; private set; }
+        // Püskürtmede en çok doz alan yanan hedef; HasHit yalnız IsSpraying iken anlamlıdır
+        public bool HasHit { get; private set; }
+        public Vector3 HitPoint { get; private set; }
+
+        // Boş tüple deneme (HUD "Tüp boş" yazısı için). Tuş basılı kaldıkça true; her yeni basış sayacı bir artırır.
+        // Yalnız Use, bırakma ve Refill değiştirir.
+        public bool EmptyAttempt { get; private set; }
+        public int EmptyAttempts { get; private set; }
         public Vector3 NozzlePosition => transform.TransformPoint(nozzleLocal);
 
         private SprayTank Tank => tank ??= new SprayTank(settings);
@@ -77,7 +85,11 @@ namespace RescueHazards
             Box.size = BoundsSize;
         }
 
-        public void Refill() => Tank.Refill();
+        public void Refill()
+        {
+            Tank.Refill();
+            EmptyAttempt = false;
+        }
 
         // ---- IHeldTool ----
         public bool AllowThrow => allowThrow;
@@ -85,6 +97,11 @@ namespace RescueHazards
         // Tüpün durumunu değiştiren tek yol. origin/direction: nişan ışını (oyuncu verir).
         public void Use(bool held, Vector3 origin, Vector3 direction, float dt)
         {
+            // Püskürtürken boşalan tüpte de tuş basılı kaldıkça deneme sayılır: oyuncu neden durduğunu görür
+            bool rejected = held && IsEmpty;
+            if (rejected && !EmptyAttempt) EmptyAttempts++;
+            EmptyAttempt = rejected;
+            if (rejected) lastUse = Time.time;
             if (!held || IsEmpty || !(direction.sqrMagnitude > 1e-6f))
             {
                 IsSpraying = false;
@@ -100,13 +117,26 @@ namespace RescueHazards
             bool muzzleBlocked = Holder != null && GroundProbe.LineBlocked(Holder.transform.position + Vector3.up * 0.8f, origin);
             SprayReach = muzzleBlocked ? 0f : Reach(origin, direction);
             AimPoint = origin + direction * SprayReach;
-            if (muzzleBlocked) return;
+            if (muzzleBlocked)
+            {
+                HasHit = false;
+                return;
+            }
 
             for (int i = 0; i < steps; i++)
             {
                 SprayCone.Distribute(settings, origin, direction, settings.dosePerSecond * SpraySettings.StepSeconds,
                     SuppressionTargets.All, GroundProbe.LineBlocked, hits);
-                foreach (var hit in hits) hit.Target.Suppress(hit.Dose);
+                float most = 0f;
+                HasHit = false;
+                foreach (var hit in hits)
+                {
+                    hit.Target.Suppress(hit.Dose);
+                    if (hit.Dose <= most || (hit.Target is FireNodeTarget room && !room.IsBurning)) continue;
+                    most = hit.Dose;
+                    HasHit = true;
+                    HitPoint = hit.Target.Center;
+                }
             }
         }
 
@@ -187,6 +217,7 @@ namespace RescueHazards
         {
             Holder = null;
             IsSpraying = false;
+            EmptyAttempt = false;
         }
 
         private void FixedUpdate()
@@ -216,7 +247,7 @@ namespace RescueHazards
 
         private void LateUpdate()
         {
-            if (IsSpraying && Time.time - lastUse > StopAfterSeconds) IsSpraying = false;
+            if (Time.time - lastUse > StopAfterSeconds) IsSpraying = EmptyAttempt = false;
             if (Holder != null && !CarryHandIK.Drives(Holder, this)) FollowHolder();
         }
 

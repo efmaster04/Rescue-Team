@@ -6,8 +6,10 @@ namespace RescueHazards
     // Konumu alevin tabanıdır. Collider yoktur: OrbitCamera collider'lı nesneyi engel sayar.
     public class FireNodeView : MonoBehaviour, IFireNodeView
     {
-        private const float LightRange = 7f;
-        private const float LightIntensity = 7f;
+        // Koridorda dört beş odanın ışığı üst üste biner: tek ışık, toplamı duvarı beyaza patlatmayacak kadardır
+        private const float LightRange = 6f, FacadeLightRange = 3.5f;
+        private const float LightIntensity = 2.6f;
+        private const float SnuffSeconds = 0.25f; // sönen alevin dilleri en geç bu sürede kaybolur
         private const float BallsPerSquareMeter = 3.4f;
         private const float LayerLifetime = 5f;
 
@@ -57,8 +59,9 @@ namespace RescueHazards
         public void Apply(float burn01, float smoke01)
         {
             applied = true;
-            burn = Mathf.Clamp01(burn01);
             float smoke = Mathf.Clamp01(smoke01);
+            bool snuffed = burn > 0f && burn01 <= 0f;
+            burn = Mathf.Clamp01(burn01);
             if (flames == null)
             {
                 if (burn <= 0f && smoke <= 0f) return; // hiç yanmayan oda bedava kalır
@@ -66,13 +69,19 @@ namespace RescueHazards
             }
 
             // Alev: şiddet arttıkça geniş, boylu ve sık
-            float width = facade ? 0.8f : Mathf.Lerp(0.35f, Mathf.Min(1.5f, Mathf.Min(roomSize.x, roomSize.z) * 0.38f), burn);
+            float width = facade ? Mathf.Lerp(0.35f, 0.8f, burn) : Mathf.Lerp(0.35f, Mathf.Min(1.5f, Mathf.Min(roomSize.x, roomSize.z) * 0.38f), burn);
             var shape = flames.shape;
             shape.scale = facade ? new Vector3(width, 0.45f, 0.05f) : new Vector3(width, width, 0.05f);
             var main = flames.main;
             float tall = Mathf.Lerp(0.6f, facade ? 2.3f : 2f, burn);
             main.startSize = new ParticleSystem.MinMaxCurve(tall * 0.5f, tall);
             SetRate(flames, burn <= 0f ? 0f : Mathf.Lerp(9f, facade ? 32f : 48f, burn));
+
+            if (snuffed)
+            {
+                Snuff(flames);
+                Snuff(embers);
+            }
 
             var emberShape = embers.shape;
             emberShape.scale = shape.scale;
@@ -109,7 +118,7 @@ namespace RescueHazards
         private void Update()
         {
             if (glow == null) return;
-            shownBurn = Mathf.MoveTowards(shownBurn, burn, Time.deltaTime * 1.5f);
+            shownBurn = Mathf.MoveTowards(shownBurn, burn, Time.deltaTime * (burn <= 0f ? 4f : 1.5f));
             UpdateLight(Time.time);
         }
 
@@ -119,7 +128,18 @@ namespace RescueHazards
             if (!glow.enabled) return;
             float flicker = 0.78f + 0.44f * Mathf.PerlinNoise(time * 6f, flickerSeed);
             glow.intensity = LightIntensity * shownBurn * flicker;
-            glow.range = Mathf.Lerp(LightRange * 0.5f, LightRange, shownBurn);
+            float range = facade ? FacadeLightRange : LightRange;
+            glow.range = Mathf.Lerp(range * 0.5f, range, shownBurn);
+        }
+
+        private static readonly ParticleSystem.Particle[] snuffBuffer = new ParticleSystem.Particle[64];
+
+        // Yaşayan parçacıkların kalan ömrü kısalır; boy eğrisi sonda sıfıra indiği için küçülerek biterler
+        private static void Snuff(ParticleSystem ps)
+        {
+            int n = ps.GetParticles(snuffBuffer);
+            for (int i = 0; i < n; i++) snuffBuffer[i].remainingLifetime = Mathf.Min(snuffBuffer[i].remainingLifetime, SnuffSeconds);
+            ps.SetParticles(snuffBuffer, n);
         }
 
         private static void SetRate(ParticleSystem ps, float rate)
@@ -132,6 +152,7 @@ namespace RescueHazards
         {
             if (flameMaterial == null) flameMaterial = FireVisualAssets.CreateFlameMaterial();
             if (smokeMaterial == null) smokeMaterial = FireVisualAssets.CreateSmokeMaterial();
+            FireViewFade.Hook();
             uint seed = 17;
             foreach (char c in nodeId) seed = seed * 31 + c;
             flickerSeed = seed % 97 + 0.5f;

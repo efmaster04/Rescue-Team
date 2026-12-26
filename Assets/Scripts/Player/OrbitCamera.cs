@@ -110,6 +110,12 @@ public class OrbitCamera : MonoBehaviour
     [Tooltip("Omuz ve yükseklik ancak yeni kadraj bu kadar (ScoreFraming birimi) daha iyiyse değişir; değişim süresi (sn).")]
     public float framingSwitchGain = 0.15f, framingTime = 0.16f;
 
+    [Header("Yeniden doğma")]
+    [Tooltip("Açıksa hedef yeniden doğunca kamera arkasına geçer ve doğma noktasının yönüne bakar. Kapalıyken bakış yönü korunur.")]
+    public bool resetViewOnRespawn;
+    [Tooltip("Yeniden doğuştaki bakış eğimi (°).")]
+    public float respawnPitch = 10f;
+
     [Header("Birinci şahıs (V)")]
     [Tooltip("Mod değişiminde kameranın gittiği süre (sn), iki yönde de.")]
     public float transitionSeconds = 0.25f;
@@ -648,6 +654,18 @@ public class OrbitCamera : MonoBehaviour
     {
         Pitch += tilt - TiltOffset;
         TiltOffset = tilt;
+    }
+
+    // Hedef yeniden doğdu (ThirdPersonPlayer.RespawnAt): kamera eski yerinden süzülmez, yeni yerde baştan kurulur
+    public void OnTargetRespawned(Quaternion facing)
+    {
+        if (!resetViewOnRespawn) return;
+        ResetTight();
+        Yaw = facing.eulerAngles.y;
+        Pitch = respawnPitch;
+        CurrentDistance = -1f;
+        recovering = false;
+        extending = false;
     }
 
     private void ResetTight()

@@ -23,10 +23,11 @@ namespace RescueHazards
         public string DoorId;      // yalnız kapı kenarında dolu
     }
 
-    // Yalnız görsel cephe alevi (oynanamayan 3. kat pencereleri)
+    // Yalnız görsel cephe alevi: bir pencerenin ya da balkon kapısının dış yüzü ve arkasındaki oda
     public sealed class FacadeFlame
     {
         public string Id;
+        public int Node;            // penceresi olduğu düğüm
         public Vector3 Position;
         public Quaternion Rotation; // ileri yön (+Z) duvardan dışarı bakar
     }
@@ -91,7 +92,8 @@ namespace RescueHazards
         public static FireGraph FromMarkers(string json)
         {
             var graph = new FireGraph();
-            var markers = (Dictionary<string, object>)FireJson.ParseObject(json)["markers"];
+            var root = FireJson.ParseObject(json);
+            var markers = (Dictionary<string, object>)root["markers"];
 
             foreach (var pair in markers)
             {
@@ -100,18 +102,6 @@ namespace RescueHazards
                     graph.AddNode(pair.Key, (string)m["room"], Convert.ToInt32(m["floor"]), BlenderToUnity(Vec3(m["position"])));
                 else if (pair.Key.StartsWith("FireStart", StringComparison.Ordinal))
                     graph.StartNodeId = (string)m["node"];
-                else if (pair.Key.StartsWith("VisualFlame_", StringComparison.Ordinal))
-                {
-                    float yaw = Convert.ToSingle(m["yaw_deg"]) * Mathf.Deg2Rad;
-                    // yaw 0 = sokak (Blender -Y); dışarı yön Unity eksenine çevrilir
-                    Vector3 outward = BlenderToUnity(new Vector3(Mathf.Sin(yaw), -Mathf.Cos(yaw), 0f));
-                    graph.FacadeFlames.Add(new FacadeFlame
-                    {
-                        Id = pair.Key,
-                        Position = BlenderToUnity(Vec3(m["position"])),
-                        Rotation = Quaternion.LookRotation(outward, Vector3.up)
-                    });
-                }
             }
 
             for (int i = 0; i < graph.Nodes.Count; i++)
@@ -133,7 +123,64 @@ namespace RescueHazards
             }
 
             graph.AddCeilingEdges();
+            graph.AddFacadeFlames(root);
             return graph;
+        }
+
+        // Dosyadaki VisualFlame_* noktaları oynanamayan 3. kattadır ve arkalarında oda yoktur; kullanılmaz.
+        // Cephe alevi oynanan katların gerçek pencere collider'larından ve balkon kapılarından türetilir.
+        private void AddFacadeFlames(Dictionary<string, object> root)
+        {
+            const float outside = 0.22f;       // duvar ortasından dış yüzün önüne
+            const float balconyDoorTop = 1.7f; // alev kapının üstünden taşar, balkondaki sakinin içinden değil
+            if (root.TryGetValue("colliders", out object colliders))
+                foreach (var o in (List<object>)colliders)
+                {
+                    var c = (Dictionary<string, object>)o;
+                    string name = (string)c["name"];
+                    if (name.IndexOf("_window", StringComparison.Ordinal) < 0) continue;
+                    Vector3 center = Vec3(c["center"]), size = Vec3(c["size"]);
+                    Vector3 outward = size.y < size.x ? new Vector3(0f, Mathf.Sign(center.y - BuildingDepth * 0.5f), 0f) : new Vector3(Mathf.Sign(center.x), 0f, 0f);
+                    AddFacadeFlame("Facade_" + name, Convert.ToInt32(c["floor"]), center + outward * outside + Vector3.back * (size.z * 0.5f - 0.1f), outward);
+                }
+            if (root.TryGetValue("doors", out object doors))
+                foreach (var o in (List<object>)doors)
+                {
+                    var d = (Dictionary<string, object>)o;
+                    string name = (string)d["name"];
+                    if (!name.EndsWith("_Balcony", StringComparison.Ordinal)) continue;
+                    // Kapının konumu menteşedir; açıklığın ortası kanat yönünde yarım metre ileridedir
+                    float yaw = Convert.ToSingle(d["yaw_deg"]) * Mathf.Deg2Rad;
+                    Vector3 hinge = Vec3(d["position"]);
+                    Vector3 at = hinge + new Vector3(Mathf.Cos(yaw), Mathf.Sin(yaw), 0f) * 0.5f;
+                    AddFacadeFlame("Facade_" + name, Mathf.RoundToInt(hinge.z / FloorStep), at + Vector3.down * outside + Vector3.forward * balconyDoorTop, Vector3.down);
+                }
+        }
+
+        private const float BuildingDepth = 12.1f, FloorStep = 3.2f;
+
+        // position ve outward Blender eksenindedir. Oda: aynı katta, açıklığın iç yanına en yakın olan.
+        private void AddFacadeFlame(string id, int floor, Vector3 position, Vector3 outward)
+        {
+            Vector3 inside = BlenderToUnity(position - outward);
+            int node = -1;
+            float best = 1f; // odası 1 m'den uzaksa eşleme yanlıştır
+            for (int i = 0; i < Nodes.Count; i++)
+            {
+                var n = Nodes[i];
+                if (n.Floor != floor) continue;
+                float dx = Mathf.Max(0f, Mathf.Abs(inside.x - n.RoomCenter.x) - n.RoomSize.x * 0.5f);
+                float dz = Mathf.Max(0f, Mathf.Abs(inside.z - n.RoomCenter.z) - n.RoomSize.z * 0.5f);
+                float distance = Mathf.Sqrt(dx * dx + dz * dz);
+                if (distance >= best) continue;
+                best = distance;
+                node = i;
+            }
+            if (node < 0) return;
+            FacadeFlames.Add(new FacadeFlame
+            {
+                Id = id, Node = node, Position = BlenderToUnity(position), Rotation = Quaternion.LookRotation(BlenderToUnity(outward), Vector3.up)
+            });
         }
 
         // Tavan kenarı dosyada yok: üst üste duran aynı adlı odalardan türetilir (merdivenin kendi kenarı var)

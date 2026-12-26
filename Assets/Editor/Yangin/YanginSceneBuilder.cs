@@ -27,7 +27,7 @@ public static class YanginSceneBuilder
     public const string FireNodesName = "FireNodes", ResidentsName = "Residents", MarkersName = "Markers";
     public const string PropsName = "Props", ExtinguisherPrefix = "Extinguisher_F", ExtinguisherModel = "Assets/Models/Props/FireExtinguisher/SM_FireExtinguisher.fbx";
     public const int ExtinguisherCount = 4;
-    public const string PlayerName = "Player_RescueCrew", CameraName = "Main Camera";
+    public const string PlayerName = "Player_RescueCrew", CameraName = "Main Camera", HudName = "PlayerHud";
     public const float KillBelowY = -6f; // yol y = -0.12; oyun alanının altı boşluk
 
     // Kapı FBX'i sahneye bütün hâlde konmaz; kanatları Doors altında kullanılır.
@@ -352,6 +352,8 @@ public static class YanginSceneBuilder
         player.cameraTransform = cameraObject.transform;
         orbit.target = character.transform;
         orbit.tightFraming = true; // odalar ve koridor dar: arkada yer kalmayınca omuz üstü kadraj
+        orbit.resetViewOnRespawn = true; // doğma noktası binaya bakar
+        new GameObject(HudName).AddComponent<PlayerHud>().player = player;
         input.player = player;
         input.interaction = interaction;
         input.orbitCamera = orbit;

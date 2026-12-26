@@ -17,15 +17,15 @@ namespace RescueHazards
         public string startNodeId = "";
         public bool igniteOnStart = true;
         public bool doorsOpenAtStart;
-        [Tooltip("Oynanamayan üst katın pencere alevleri (VisualFlame_*); simülasyona girmez")]
-        [Range(0f, 1f)] public float facadeBurn = 1f;
 
-        // Sahneye gömülür: shader'lar bir materyalden referans almazsa build'e girmez. Boşsa koddan üretilir.
+        // Boşsa ya da eski shader'ı taşıyorsa koddan üretilir (shader Resources altında, build'e kendisi girer)
         [SerializeField] private Material flameMaterial;
         [SerializeField] private Material smokeMaterial;
 
         private readonly List<ISuppressible> targets = new List<ISuppressible>();
         private readonly List<IFireNodeView> views = new List<IFireNodeView>();
+        private readonly List<IFireNodeView> facadeViews = new List<IFireNodeView>();
+        private readonly List<int> facadeNodes = new List<int>(); // facadeViews ile aynı sıra: penceresi olduğu düğüm
         private float accumulator;
 
         public FireSim Sim { get; private set; }
@@ -67,6 +67,8 @@ namespace RescueHazards
             var graph = FireGraph.FromMarkers(markers.text);
             targets.Clear();
             views.Clear();
+            facadeViews.Clear();
+            facadeNodes.Clear();
             accumulator = 0f;
 
             for (int i = 0; i < graph.Nodes.Count; i++)
@@ -103,7 +105,8 @@ namespace RescueHazards
                     created.ConfigureFacade(flame.Id, flameMaterial, smokeMaterial);
                     view = created;
                 }
-                view.Apply(facadeBurn, facadeBurn);
+                facadeViews.Add(view);
+                facadeNodes.Add(flame.Node);
             }
 
             Smoke = GetComponent<SmokeVolume>();
@@ -136,12 +139,14 @@ namespace RescueHazards
         private void ApplyViews()
         {
             for (int i = 0; i < views.Count; i++) views[i].Apply(Sim.Burn(i), Sim.Smoke(i));
+            // Cephe alevi arkasındaki odanın durumudur; yanan oda yoksa cephede alev yoktur
+            for (int i = 0; i < facadeViews.Count; i++) facadeViews[i].Apply(Sim.Burn(facadeNodes[i]), Sim.Smoke(facadeNodes[i]));
         }
 
         private void EnsureMaterials()
         {
-            if (flameMaterial == null) flameMaterial = FireVisualAssets.CreateFlameMaterial();
-            if (smokeMaterial == null) smokeMaterial = FireVisualAssets.CreateSmokeMaterial();
+            if (!FireVisualAssets.IsCurrent(flameMaterial)) flameMaterial = FireVisualAssets.CreateFlameMaterial();
+            if (!FireVisualAssets.IsCurrent(smokeMaterial)) smokeMaterial = FireVisualAssets.CreateSmokeMaterial();
         }
 
         private Transform FindOrCreate(string id, Vector3 localPosition, Quaternion localRotation)
