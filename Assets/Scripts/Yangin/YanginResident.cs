@@ -17,34 +17,54 @@ public sealed class YanginResident : MonoBehaviour
 
     private readonly float[] rates = new float[HazardVolumes.KindCount];
     private ResidentRules rules;
+    private BalconyAir[] balconies = new BalconyAir[0];
 
     private void Awake() { Patient = GetComponent<Patient>(); }
     private void OnEnable() { Patient.StateChanged += OnStateChanged; }
     private void OnDisable() { Patient.StateChanged -= OnStateChanged; }
 
-    public void Begin(ResidentRules residentRules)
+    public void Begin(ResidentRules residentRules, BalconyAir[] balconyAreas)
     {
         rules = residentRules;
+        balconies = balconyAreas;
         Vitals = new ResidentVitals(rules);
         Patient.piggybackAnywhere = true;
         OnStateChanged(Patient);
     }
 
     // Yerdeyken dumanın ve alevin arandığı noktalar
-    public Vector3 LyingSmokePoint { get { return Patient.Position + Vector3.up * (rules.lyingSmokeHeight - Patient.hipsToBack); } }
+    // Balkonda duman hacmi yoktur; orada yatan sakin arkasındaki salonun dumanından ölçülür. Oyuncunun ölçümü değişmez.
+    public Vector3 LyingSmokePoint
+    {
+        get
+        {
+            int i = BalconyIndex;
+            Vector3 floor = i >= 0 ? balconies[i].roomFloor : Patient.Position - Vector3.up * Patient.hipsToBack;
+            return floor + Vector3.up * rules.lyingSmokeHeight;
+        }
+    }
+    public ResidentExposure Exposure { get { return Carrier != null ? ResidentExposure.Carried : BalconyIndex >= 0 ? ResidentExposure.LyingOpenAir : ResidentExposure.Lying; } }
+    // Sakin şu an hangi balkonda (-1: hiçbiri)
+    private int BalconyIndex
+    {
+        get
+        {
+            for (int i = 0; i < balconies.Length; i++) if (balconies[i].area.Contains(Patient.Position)) return i;
+            return -1;
+        }
+    }
     public Vector3 LyingFirePoint { get { return Patient.Position + Vector3.up * (rules.lyingFireHeight - Patient.hipsToBack); } }
 
     // Sırttayken taşıyan oyuncuyla aynı noktadan ölçülür: oyuncuya zarar veren yer sakine de verir
     public void StepVitals(float dt)
     {
         var carrier = Carrier;
-        bool carried = carrier != null;
         Vector3 smokeAt = LyingSmokePoint, fireAt = LyingFirePoint;
-        if (carried && carrier.TryGetComponent(out PlayerHazardSensor sensor)) smokeAt = fireAt = sensor.HeadPoint;
+        if (carrier != null && carrier.TryGetComponent(out PlayerHazardSensor sensor)) smokeAt = fireAt = sensor.HeadPoint;
         HazardVolumes.Sample(smokeAt, rates);
         float smoke = rates[(int)EnvDamage.Smoke];
         HazardVolumes.Sample(fireAt, rates);
-        Vitals.Step(smoke, rates[(int)EnvDamage.Fire], carried, dt);
+        Vitals.Step(smoke, rates[(int)EnvDamage.Fire], Exposure, dt);
     }
 
     // Sonucu belli olan sakin bir daha sırta alınmaz. Sırttaysa yere düşer.

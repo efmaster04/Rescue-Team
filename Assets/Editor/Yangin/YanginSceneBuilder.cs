@@ -29,6 +29,9 @@ public static class YanginSceneBuilder
     public const int ExtinguisherCount = 4;
     public const string PlayerName = "Player_RescueCrew", CameraName = "Main Camera", HudName = "PlayerHud";
     public const string MissionName = "RescueMission", DeliveryName = "DeliveryArea";
+    // Teslim alanı apartman girişinin tam karşısında, yolda (Blender x, y; genişlik, derinlik). markers.json'daki yer girişin 9 m
+    // yanındaydı (kullanıcı kararı 2026-12-26). Ön kenarı girişe 7,6 m ve doğma noktasının arkasındadır; arkası bölüm sınırına (-12) değmez.
+    private static readonly Vector2 DeliveryCenter = new Vector2(0f, -9.75f), DeliverySize = new Vector2(6f, 4.3f);
     public const float KillBelowY = -6f; // yol y = -0.12; oyun alanının altı boşluk
 
     // Kapı FBX'i sahneye bütün hâlde konmaz; kanatları Doors altında kullanılır.
@@ -94,7 +97,7 @@ public static class YanginSceneBuilder
 
         BuildSun();
         BuildPlayer(scene, others.Find("PlayerSpawn"));
-        BuildMission(markers, residents, others.Find(DeliveryName), GameObject.Find(HudName).GetComponent<PlayerHud>());
+        BuildMission(dims, residents, others.Find(DeliveryName), GameObject.Find(HudName).GetComponent<PlayerHud>());
         // Bölüm 1 sahnesi açılıp kapandı; ortam ayarı etkin sahneye en son yazılır.
         SceneManager.SetActiveScene(scene);
         ApplyEnvironment();
@@ -420,23 +423,37 @@ public static class YanginSceneBuilder
         new ResidentSpot("Resident_07", "Civilian", new Vector2(0.6f, 1.1f), Vector2.right), // yanan salonun karşısındaki oda
     };
 
-    private static void BuildMission(Dictionary<string, object> markers, Transform residentMarkers, Transform delivery, PlayerHud hud)
+    private static void BuildMission(Dictionary<string, object> dims, Transform residentMarkers, Transform delivery, PlayerHud hud)
     {
         var root = new GameObject(MissionName);
         var residents = new List<YanginResident>();
         foreach (var spot in ResidentSpots) residents.Add(BuildResident(residentMarkers.Find(spot.Marker), spot));
 
-        var bounds = Bolum1Coordinates.Obj(Bolum1Coordinates.Obj(markers, DeliveryName), "bounds");
-        Vector3 size = Bolum1Coordinates.Vec3(bounds, "max") - Bolum1Coordinates.Vec3(bounds, "min");
+        Vector3 at = Bolum1Coordinates.ToUnity(DeliveryCenter);
+        delivery.position = new Vector3(at.x, delivery.position.y, at.z); // yükseklik işaretten: yol yüzeyi
         var mission = root.AddComponent<YanginMission>();
         mission.residents = residents.ToArray();
         mission.deliveryArea = delivery;
-        mission.deliverySize = new Vector3(size.x, size.z, size.y); // Blender Z = Unity Y
+        mission.deliverySize = new Vector3(DeliverySize.x, 2.5f, DeliverySize.y);
+        mission.balconies = Balconies(dims);
         mission.deliverySlots = BuildDeliveryArea(delivery, mission.deliverySize, residents.Count);
         root.AddComponent<YanginToolReturn>();
         var view = root.AddComponent<YanginMissionHud>();
         view.mission = mission;
         view.hud = hud;
+    }
+
+    // 1. ve 2. katın balkonları ve arkalarındaki salonlar
+    private static BalconyAir[] Balconies(Dictionary<string, object> dims)
+    {
+        var result = new List<BalconyAir>();
+        for (int floor = 1; floor <= 2; floor++)
+            foreach (string side in new[] { "A", "B" })
+            {
+                Bounds room = RoomBounds(side + "_Salon", floor, dims);
+                result.Add(new BalconyAir { area = RoomBounds(side + "_Balcony", floor, dims), roomFloor = new Vector3(room.center.x, room.min.y, room.center.z) });
+            }
+        return result.ToArray();
     }
 
     // Patient kökü sahnede ebeveynsiz yatar (Patient.LieOnGround da ayırır).
@@ -474,7 +491,7 @@ public static class YanginSceneBuilder
         Slab(area, "Frame_Left", new Vector3(-x + line * 0.5f, 0f, 0f), new Vector2(line, size.z), 0.01f, white);
         Slab(area, "Frame_Right", new Vector3(x - line * 0.5f, 0f, 0f), new Vector2(line, size.z), 0.01f, white);
         // Bina Unity'de -Z yönündedir; haç o tarafta durur
-        var cross = new Vector3(0f, 0f, -z + 1.3f);
+        var cross = new Vector3(0f, 0f, -z + 1.15f);
         Slab(area, "Sign", cross, new Vector2(1.9f, 1.9f), 0.01f, white);
         Slab(area, "Cross_A", cross, new Vector2(1.5f, 0.5f), 0.02f, green);
         Slab(area, "Cross_B", cross, new Vector2(0.5f, 1.5f), 0.022f, green);

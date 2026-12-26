@@ -210,7 +210,7 @@ public static class YanginMissionVerify
         keyboard = InputSystem.AddDevice<Keyboard>("YanginMissionKeyboard");
         try
         {
-            foreach (var part in new Func<IEnumerable<object>>[] { Rules, Start, CarryFromSecondFloor, ToolComesBack, CarrierFalls, LeftInSmoke, Failure, RestartAndSucceed })
+            foreach (var part in new Func<IEnumerable<object>>[] { Rules, Start, CarryFromSecondFloor, ToolComesBack, CarrierFalls, LeftInSmoke, BalconySmoke, Failure, RestartAndSucceed })
             {
                 Info("---- " + part.Method.Name);
                 foreach (var o in part()) yield return o;
@@ -242,23 +242,26 @@ public static class YanginMissionVerify
         var rules = mission.rules;
         ResidentVitals lying = new ResidentVitals(rules), carried = new ResidentVitals(rules), flame = new ResidentVitals(rules);
         float smoke = fire.settings.smokeDamagePerSecond, burn = fire.settings.flameDamagePerSecond, tl = 0f, tc = 0f, tf = 0f;
-        while (!lying.IsDead && tl < 999f) { lying.Step(smoke, 0f, false, YanginMission.StepSeconds); tl += YanginMission.StepSeconds; }
-        while (!carried.IsDead && tc < 999f) { carried.Step(smoke, 0f, true, YanginMission.StepSeconds); tc += YanginMission.StepSeconds; }
-        while (!flame.IsDead && tf < 999f) { flame.Step(0f, burn, false, YanginMission.StepSeconds); tf += YanginMission.StepSeconds; }
+        while (!lying.IsDead && tl < 999f) { lying.Step(smoke, 0f, ResidentExposure.Lying, YanginMission.StepSeconds); tl += YanginMission.StepSeconds; }
+        while (!carried.IsDead && tc < 999f) { carried.Step(smoke, 0f, ResidentExposure.Carried, YanginMission.StepSeconds); tc += YanginMission.StepSeconds; }
+        while (!flame.IsDead && tf < 999f) { flame.Step(0f, burn, ResidentExposure.Lying, YanginMission.StepSeconds); tf += YanginMission.StepSeconds; }
         Info("DENGE dayanma: yerde dumanda " + F(tl) + " sn, sırtta dumanda " + F(tc) + " sn, alevde " + F(tf) + " sn");
         Check(tl > tc && tc > tf, "yerdeki sakin dumana taşınandan uzun, alev dumandan kısa dayandırır");
-        PassiveCurve("kapılar başlangıçta", null, 0f);
+        var untouched = PassiveCurve("kapılar başlangıçta", null, 0f);
+        float At2(string id) { return untouched.TryGetValue("Person_" + id, out float t) ? t : float.MaxValue; }
+        Check(untouched.Count == 6 && At2("Resident_05") > At2("Resident_06") && At2("Resident_02") > At2("Resident_03"), "yangına dokunulmazsa 6 sakin de kaybedilir (görev kendiliğinden biter), balkondakiler aynı kattaki odadan sonra");
         PassiveCurve("45. sn'de sakin odalarının kapısı açılır", new[] { "Door_F1_A_Bed", "Door_F1_B_Salon", "Door_F2_A_Bed", "Door_F2_B_Bed" }, 45f);
         yield return null;
     }
 
     // Oyuncu yangına dokunmazsa her sakin ne zaman kaybedilir (ayrı simülasyon)
-    private static void PassiveCurve(string name, string[] doors, float openAt)
+    private static Dictionary<string, float> PassiveCurve(string name, string[] doors, float openAt)
     {
         var sim = new FireSim(fire.Sim.Graph, fire.settings, fire.seed);
         foreach (var d in Object.FindObjectsByType<HazardDoor>(FindObjectsInactive.Exclude)) sim.SetDoorOpen(d.DoorId, d.IsOpen);
         sim.Ignite(sim.Graph.IndexOf(sim.Graph.StartNodeId));
         string line = "";
+        var lostAt = new Dictionary<string, float>();
         var people = mission.residents.Select(r => (r, vitals: new ResidentVitals(mission.rules), p: fire.Root.InverseTransformPoint(r.LyingSmokePoint), q: fire.Root.InverseTransformPoint(r.LyingFirePoint), hurt: new float[1])).ToList();
         while (sim.Time < 1200f && people.Count > 0)
         {
@@ -276,13 +279,15 @@ public static class YanginMissionVerify
                     if (f.y >= 0f && f.y <= fire.settings.flameHeight && f.x * f.x + f.z * f.z <= fire.settings.flameRadius * fire.settings.flameRadius) burn = Mathf.Max(burn, sim.Burn(i) * fire.settings.flameDamagePerSecond);
                 }
                 if (smoke + burn > 0f && hurt[0] == 0f) hurt[0] = sim.Time;
-                vitals.Step(smoke, burn, false, FireSettings.StepSeconds);
+                vitals.Step(smoke, burn, r.Exposure, FireSettings.StepSeconds);
                 if (!vitals.IsDead) continue;
                 line += " | " + r.name + " duman " + F(hurt[0]) + ", kayıp " + F(sim.Time) + " sn";
+                lostAt[r.name] = sim.Time;
                 people.RemoveAt(k);
             }
         }
         Info("DENGE müdahalesiz (" + name + ")" + line + " | sağ kalan: " + string.Join(", ", people.Select(x => x.r.name + " can " + F(x.vitals.Current))));
+        return lostAt;
     }
 
     private static IEnumerable<object> Start()
@@ -334,7 +339,7 @@ public static class YanginMissionVerify
         Check(speed < 1.35f && !low && player.transform.position.y < 6.5f, "sırtta koşu, zıplama ve eğilme yok (Shift ile " + speed.ToString("F2") + " m/sn)");
         foreach (var o in WalkTo(false, new[] { At(-3f, 6.1f) }.Concat(StairsDown(1).Take(2)).ToArray())) yield return o;
         foreach (var o in Capture("sirtta")) yield return o;
-        foreach (var o in WalkTo(false, StairsDown(1).Skip(2).Concat(StairsDown(0)).Concat(new[] { At(0f, 5f), At(0f, -2f), At(9f, -8.3f) }).ToArray())) yield return o;
+        foreach (var o in WalkTo(false, StairsDown(1).Skip(2).Concat(StairsDown(0)).Concat(new[] { At(0f, 5f), At(0f, -2f), At(0f, -8.75f) }).ToArray())) yield return o;
         Check(arrived && player.Piggyback == r.Patient && mission.InDeliveryArea(player.transform.position), "sırtında sakinle merdivenden inip teslim alanına yürüdü");
         Check(mission.Ledger.Rescued == 0, "yere bırakmadan teslim sayılmaz");
         foreach (var o in Tap(Key.E)) yield return o;
@@ -342,9 +347,10 @@ public static class YanginMissionVerify
         Info("DENGE 2. kat arka oda -> teslim: " + F(Time.time - pick) + " sn (sokaktan gidiş dahil tur " + F(Time.time - t0) + " sn), sakinin canı " + F(r.Vitals.Current) + ", oyuncunun canı " + F(health.Current) + ", yangın " + F(fire.Sim.Time) + " sn, yanan " + Burning());
         Check(player.Piggyback == null && Status(r) == ResidentStatus.Rescued && r.Patient.State == PatientState.Rescued && Line("Kurtarılan 1/6") && Line("İçeride 5"), "teslim edildi, sayaç 1/6");
         Check(FlatDistance(r.Patient.Position, mission.deliverySlots[0].position) < 0.1f && !r.Patient.CanPiggyback, "sakin minderde yatıyor, yeniden sırta alınamıyor");
-        foreach (var o in WalkTo(false, At(9f, -6.4f))) yield return o;
+        foreach (var o in WalkTo(false, At(1.6f, -6.6f))) yield return o;
         orbit.Yaw = Quaternion.LookRotation(Bolum1Coordinates.ToUnity(new Vector3(0f, -1f, 0f))).eulerAngles.y;
         foreach (var o in Capture("teslim")) yield return o;
+        File.Copy(ShotPrefix + "teslim.png", "C:/tmp/ygorev2_teslim.png", true);
     }
 
     private static int Burning() { return Enumerable.Range(0, fire.Sim.Count).Count(i => fire.Sim.State(i) == FireState.Burning); }
@@ -411,7 +417,24 @@ public static class YanginMissionVerify
         Check(Line("Kaybedilen " + mission.Ledger.Lost), "kayıp satırı ekranda");
     }
 
-    // Kalan sakinleri dumanlı odaya yatırır (balkondakiler temiz havada kaybedilmez)
+    // Balkondaki sakin arkasındaki salonun dumanından yavaş etkilenir; oyuncu aynı balkonda etkilenmez
+    private static IEnumerable<object> BalconySmoke()
+    {
+        var r = Resident("Resident_05");
+        int salon = fire.Sim.Graph.IndexOf("FireNode_14");
+        while (fire.Sim.Settings.SmokeEdge(fire.Sim.Smoke(salon)) > mission.rules.lyingSmokeHeight - 0.05f && fire.Sim.Time < 900f) fire.Sim.Step();
+        player.Teleport(At(-4.9f, -0.3f, 2) + Vector3.up * 0.02f, Quaternion.LookRotation(Bolum1Coordinates.ToUnity(Vector3.down)));
+        health.SetHealthForTest(100f);
+        foreach (var o in Wait(0.5f)) yield return o;
+        float before = r.Vitals.Current, rate = fire.settings.smokeDamagePerSecond * mission.rules.lyingSmokeFactor * mission.rules.openAirSmokeFactor;
+        foreach (var o in Wait(10f)) yield return o;
+        float lost = before - r.Vitals.Current;
+        Check(r.Exposure == ResidentExposure.LyingOpenAir && Mathf.Abs(lost - rate * 10f) < rate * 0.3f, "balkondaki sakin salonun dumanından 10 sn'de " + lost.ToString("F2") + " can kaybetti (salon dumanı " + fire.Sim.Smoke(salon).ToString("F2") + ", odadakinin yarısı)");
+        Check(health.Current == 100f && player.transform.position.y > 6f, "aynı balkondaki oyuncu can kaybetmedi");
+        player.Teleport(At(0f, -7f), Quaternion.identity);
+    }
+
+    // Kalan sakinleri dumanlı odaya yatırır (balkonda beklemek uzun sürer)
     private static IEnumerable<object> LoseRest(int keep)
     {
         int node = fire.Sim.Graph.IndexOf("FireNode_17");
@@ -468,13 +491,13 @@ public static class YanginMissionVerify
             foreach (var o in Tap(Key.E)) yield return o;
             foreach (var o in Wait(1.6f)) yield return o;
             bool up = player.Piggyback == r.Patient;
-            player.Teleport(At(9f, -8.3f), Quaternion.LookRotation(Bolum1Coordinates.ToUnity(Vector3.down)));
+            player.Teleport(At(0f, -8.75f), Quaternion.LookRotation(Bolum1Coordinates.ToUnity(Vector3.down)));
             foreach (var o in Wait(0.4f)) yield return o;
             foreach (var o in Tap(Key.E)) yield return o;
             foreach (var o in Wait(1.4f)) yield return o;
             Check(up && Status(r) == ResidentStatus.Rescued, id + " sırtlandı ve teslim edildi (ipucu \"" + hint + "\", teslim " + mission.Ledger.Rescued + "/6)");
         }
-        player.Teleport(At(9f, -5.6f), Quaternion.LookRotation(Bolum1Coordinates.ToUnity(Vector3.down)));
+        player.Teleport(At(0f, -6.2f), Quaternion.LookRotation(Bolum1Coordinates.ToUnity(Vector3.down)));
         orbit.Yaw = player.transform.eulerAngles.y;
         foreach (var o in LoseRest(0)) yield return o;
         Check(mission.IsFinished && mission.Succeeded && mission.Ledger.Rescued == 3 && mission.Ledger.Lost == 3, "3 kurtarılan, 3 kaybedilen: görev başarılı");

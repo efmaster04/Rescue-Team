@@ -1,6 +1,14 @@
 using System;
 using UnityEngine;
 
+// Balkon ve arkasındaki salon: balkonun hacmi ve salonun taban noktası (dünya)
+[Serializable]
+public struct BalconyAir
+{
+    public Bounds area;
+    public Vector3 roomFloor;
+}
+
 // Yangın görevi: baygın sakinler sırtta teslim alanına taşınır. Hepsi teslim edilince ya da kaybedilince görev biter.
 // Kural RescueLedger ve ResidentVitals'tadır (saf C#); bu bileşen sahneyi okur, defteri sabit adımla yürütür.
 // Arayüzü bilmez (YanginMissionHud okur), oyuncuyu tekil varsaymaz.
@@ -12,9 +20,13 @@ public sealed class YanginMission : MonoBehaviour, IRestartableMission
 
     public ResidentRules rules = new ResidentRules();
     public YanginResident[] residents = new YanginResident[0];
+    [Tooltip("Binadaki balkonlar; kurucu doldurur.")]
+    public BalconyAir[] balconies = new BalconyAir[0];
     [Tooltip("Teslim alanı: içinde yere bırakılan sakin kurtarılmış sayılır (yerel kutu, taban ortası bu nesne).")]
     public Transform deliveryArea;
-    public Vector3 deliverySize = new Vector3(6f, 2.5f, 5f);
+    public Vector3 deliverySize = new Vector3(6f, 2.5f, 4.3f);
+    [Tooltip("Alanın kenarındaki pay (m): oyuncu çerçevenin içinde durup bırakınca sakin ~1 m arkasına yatar, o da sayılır.")]
+    public float deliveryMargin = 1.1f;
     [Tooltip("Alandaki minderler; ileri yönü baş yönüdür. Teslim sırasıyla dolar.")]
     public Transform[] deliverySlots = new Transform[0];
 
@@ -32,7 +44,7 @@ public sealed class YanginMission : MonoBehaviour, IRestartableMission
 
     private void OnEnable() { FieldMission.Register(this); }
     private void OnDisable() { FieldMission.Unregister(this); }
-    private void Start() { foreach (var r in residents) r.Begin(rules); }
+    private void Start() { foreach (var r in residents) r.Begin(rules, balconies); }
 
     private void Update()
     {
@@ -79,7 +91,7 @@ public sealed class YanginMission : MonoBehaviour, IRestartableMission
     {
         if (deliveryArea == null) return false;
         Vector3 p = deliveryArea.InverseTransformPoint(point);
-        return Mathf.Abs(p.x) <= deliverySize.x * 0.5f && Mathf.Abs(p.z) <= deliverySize.z * 0.5f && p.y >= -0.3f && p.y <= deliverySize.y;
+        return Mathf.Abs(p.x) <= deliverySize.x * 0.5f + deliveryMargin && Mathf.Abs(p.z) <= deliverySize.z * 0.5f + deliveryMargin && p.y >= -0.3f && p.y <= deliverySize.y;
     }
 
     // R (PlayerInputReader): yalnız görev bitince

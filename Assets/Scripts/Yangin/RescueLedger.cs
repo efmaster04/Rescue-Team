@@ -2,6 +2,8 @@ using System;
 using UnityEngine;
 
 public enum ResidentStatus { Inside, Carried, Rescued, Lost }
+// Sakinin dumanı nasıl aldığı: odada yerde, balkonda yerde ya da sırtta
+public enum ResidentExposure { Lying, LyingOpenAir, Carried }
 
 [Serializable]
 public class ResidentRules
@@ -9,6 +11,8 @@ public class ResidentRules
     [Min(1f)] public float maxHealth = 100f;
     [Tooltip("Yerde yatan sakin dumandan, oyuncunun aldığı hasarın bu oranını alır (yavaş ama sürekli).")]
     [Range(0f, 1f)] public float lyingSmokeFactor = 0.15f;
+    [Tooltip("Balkonda (açık hava) yatan sakin, arkasındaki salonun dumanından odadaki sakinin bu oranı kadar etkilenir.")]
+    [Range(0f, 1f)] public float openAirSmokeFactor = 0.5f;
     [Tooltip("Alev hasarının oranı (yerde ve sırtta).")]
     [Range(0f, 1f)] public float fireFactor = 1f;
     [Tooltip("Yatan sakin için dumanın arandığı yükseklik (m, yerden). Baygın kişi eğilip kaçamaz: tabaka buraya inince, oyuncu ayakta henüz etkilenmezken bile zarar görür. Kapalı kapıdan sızan ince duman da böylece sayılır.")]
@@ -35,10 +39,16 @@ public sealed class ResidentVitals
     }
 
     // smokeRate, fireRate: o noktadaki hasar hızı (can/sn). Taşınan sakin dumanı oyuncu gibi tam alır.
-    public void Step(float smokeRate, float fireRate, bool carried, float dt)
+    public void Step(float smokeRate, float fireRate, ResidentExposure exposure, float dt)
     {
-        float rate = smokeRate * (carried ? 1f : rules.lyingSmokeFactor) + fireRate * rules.fireFactor;
+        float rate = smokeRate * SmokeShare(exposure) + fireRate * rules.fireFactor;
         if (rate > 0f) Current = Mathf.Max(0f, Current - rate * dt);
+    }
+
+    private float SmokeShare(ResidentExposure exposure)
+    {
+        if (exposure == ResidentExposure.Carried) return 1f;
+        return exposure == ResidentExposure.LyingOpenAir ? rules.lyingSmokeFactor * rules.openAirSmokeFactor : rules.lyingSmokeFactor;
     }
 }
 
